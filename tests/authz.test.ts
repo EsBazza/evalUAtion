@@ -63,3 +63,12 @@ test('sub admins are pinned to their department whatever they request', () => {
   assert.equal(scopeDepartmentId(admin, 'cea'), 'cea');
   assert.equal(scopeDepartmentId(admin, ''), undefined);
 });
+
+test('irregular requests: a sub admin can review only their own department', () => {
+  assert.equal(canAccessDepartment(subCit, 'cit'), true);
+  assert.equal(canAccessDepartment(subCit, 'cea'), false);
+  assert.equal(canAccessDepartment(admin, 'cea'), true);
+  assert.equal(canAccessDepartment(student, 'cit'), false);
+  assert.equal(scopeDepartmentId(subCit), 'cit');
+  assert.equal(scopeDepartmentId(admin), undefined);
+});

@@ -1,5 +1,5 @@
 datasource db {
-  provider  = "postgresql"
+  provider = "postgresql"
 }
 
 generator client {
@@ -29,20 +29,21 @@ enum QuestionType {
 }
 
 model Department {
-  id          String         @id @default(cuid())
-  name        String         @unique // e.g., "Computer Studies", "SHS-Academic"
-  level       EducationLevel
-  sections    Section[]
-  subjects    Subject[]
-  professors  Professor[]
-  templates   Template[]
-  users       User[]
-  evaluations Evaluation[]
+  id                String             @id @default(cuid())
+  name              String             @unique // e.g., "Computer Studies", "SHS-Academic"
+  level             EducationLevel
+  sections          Section[]
+  subjects          Subject[]
+  professors        Professor[]
+  templates         Template[]
+  users             User[]
+  evaluations       Evaluation[]
+  irregularRequests IrregularRequest[]
 }
 
 model Section {
   id                  String               @id @default(cuid())
-  name                String               // e.g., "4-A", "Grade 7-St. Jude"
+  name                String // e.g., "4-A", "Grade 7-St. Jude"
   code                String?
   departmentId        String
   department          Department           @relation(fields: [departmentId], references: [id], onDelete: Cascade)
@@ -53,8 +54,8 @@ model Section {
 
 model Subject {
   id                  String               @id @default(cuid())
-  name                String               // e.g., "Software Engineering"
-  code                String               // e.g., "IT-312"
+  name                String // e.g., "Software Engineering"
+  code                String // e.g., "IT-312"
   departmentId        String
   department          Department           @relation(fields: [departmentId], references: [id], onDelete: Cascade)
   createdAt           DateTime             @default(now())
@@ -89,49 +90,49 @@ model Professor {
 }
 
 model TeachingAssignment {
-  id          String    @id @default(cuid())
-  professorId String
-  professor   Professor @relation(fields: [professorId], references: [id], onDelete: Cascade)
-  sectionId   String
-  section     Section   @relation(fields: [sectionId], references: [id], onDelete: Cascade)
-  subjectId   String
-  subject     Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  id             String                 @id @default(cuid())
+  professorId    String
+  professor      Professor              @relation(fields: [professorId], references: [id], onDelete: Cascade)
+  sectionId      String
+  section        Section                @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subjectId      String
+  subject        Subject                @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  irregularItems IrregularRequestItem[]
 
   @@unique([professorId, sectionId, subjectId])
 }
 
-
 model Template {
-  id           String       @id @default(cuid())
-  title        String       // e.g., "SHS Faculty Evaluation Form 2026"
-  instructions String?      // e.g., "Please read the questions carefully..."
-  scaleType    String       @default("0_TO_4") // "0_TO_4" or "1_TO_5"
+  id           String         @id @default(cuid())
+  title        String // e.g., "SHS Faculty Evaluation Form 2026"
+  instructions String? // e.g., "Please read the questions carefully..."
+  scaleType    String         @default("0_TO_4") // "0_TO_4" or "1_TO_5"
   level        EducationLevel
   departmentId String?
-  department   Department?  @relation(fields: [departmentId], references: [id])
+  department   Department?    @relation(fields: [departmentId], references: [id])
   clusters     Cluster[]
   evaluations  Evaluation[]
-  isActive     Boolean      @default(false)
+  isActive     Boolean        @default(false)
 }
 
 model Cluster {
   id         String      @id @default(cuid())
   templateId String
-  title      String      // e.g., "Cluster 1: Communication Skills"
+  title      String // e.g., "Cluster 1: Communication Skills"
   order      Int
   template   Template    @relation(fields: [templateId], references: [id], onDelete: Cascade)
   criteria   Criterion[]
 }
 
 model Criterion {
-  id          String       @id @default(cuid())
-  clusterId   String
-  question    String       // The actual evaluation question text
-  type        QuestionType
-  options     Json?        // Stores choices for checkboxes/expectations dynamically
-  order       Int
-  cluster     Cluster      @relation(fields: [clusterId], references: [id], onDelete: Cascade)
-  answers     Answer[]
+  id        String       @id @default(cuid())
+  clusterId String
+  question  String // The actual evaluation question text
+  type      QuestionType
+  options   Json? // Stores choices for checkboxes/expectations dynamically
+  order     Int
+  cluster   Cluster      @relation(fields: [clusterId], references: [id], onDelete: Cascade)
+  answers   Answer[]
 }
 
 model EvaluationReceipt {
@@ -150,21 +151,21 @@ model EvaluationReceipt {
 }
 
 model Evaluation {
-  id           String      @id @default(cuid())
+  id           String     @id @default(cuid())
   sectionId    String
   professorId  String
   departmentId String
   templateId   String
   subjectId    String
-  subject      Subject     @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  subject      Subject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   academicYear String
   semester     String
-  section      Section     @relation(fields: [sectionId], references: [id])
-  professor    Professor   @relation(fields: [professorId], references: [id])
-  department   Department  @relation(fields: [departmentId], references: [id])
-  template     Template    @relation(fields: [templateId], references: [id])
+  section      Section    @relation(fields: [sectionId], references: [id])
+  professor    Professor  @relation(fields: [professorId], references: [id])
+  department   Department @relation(fields: [departmentId], references: [id])
+  template     Template   @relation(fields: [templateId], references: [id])
   answers      Answer[]
-  createdAt    DateTime    @default(now())
+  createdAt    DateTime   @default(now())
 }
 
 model SystemSetting {
@@ -178,52 +179,91 @@ model Answer {
   id           String     @id @default(cuid())
   evaluationId String
   criterionId  String
-  score        Int?       // Handles 0-4 or 1-5 scale marks
-  textVal      String?    // Handles custom textual input comments
-  jsonVal      Json?      // Handles choice arrays selected via checkboxes
+  score        Int? // Handles 0-4 or 1-5 scale marks
+  textVal      String? // Handles custom textual input comments
+  jsonVal      Json? // Handles choice arrays selected via checkboxes
   evaluation   Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
   criterion    Criterion  @relation(fields: [criterionId], references: [id])
 }
 
 model AiSummary {
-  id          String    @id @default(cuid())
-  professorId String
+  id           String    @id @default(cuid())
+  professorId  String
   academicYear String
   semester     String
   subjectId    String    @default("all")
-  summaryText String    @db.Text
-  ratingScore Float     // AI generated qualitative aggregate metric
-  updatedAt   DateTime  @updatedAt
-  professor   Professor @relation(fields: [professorId], references: [id], onDelete: Cascade)
+  summaryText  String    @db.Text
+  ratingScore  Float // AI generated qualitative aggregate metric
+  updatedAt    DateTime  @updatedAt
+  professor    Professor @relation(fields: [professorId], references: [id], onDelete: Cascade)
 
   @@unique([professorId, academicYear, semester, subjectId])
 }
 
 model ScoreCache {
-  id              String    @id @default(cuid())
-  professorId     String
-  academicYear    String
-  semester        String
-  scaleScore      Float?    // 0-100
-  aiQualityScore  Float?    // 0-100
-  compositeScore  Float?    // 0-100
-  isStale         Boolean   @default(true)
-  lastComputedAt  DateTime?
-  professor       Professor @relation(fields: [professorId], references: [id], onDelete: Cascade)
+  id             String    @id @default(cuid())
+  professorId    String
+  academicYear   String
+  semester       String
+  scaleScore     Float? // 0-100
+  aiQualityScore Float? // 0-100
+  compositeScore Float? // 0-100
+  isStale        Boolean   @default(true)
+  lastComputedAt DateTime?
+  professor      Professor @relation(fields: [professorId], references: [id], onDelete: Cascade)
 
   @@unique([professorId, academicYear, semester])
 }
 
 model AuditLog {
   id             String   @id @default(cuid())
-  encryptedEvent Bytes    // AES-256-GCM ciphertext
+  encryptedEvent Bytes // AES-256-GCM ciphertext
   iv             Bytes
   authTag        Bytes
-  eventType      String   // plaintext index
-  actorEmail     String   // plaintext index
+  eventType      String // plaintext index
+  actorEmail     String // plaintext index
   createdAt      DateTime @default(now())
 
   @@index([eventType, createdAt])
 }
 
+enum IrregularStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
 
+// An irregular student's request to evaluate the classes on their uploaded schedule.
+// The image is only kept while the request is pending; review clears it.
+model IrregularRequest {
+  id           String                 @id @default(cuid())
+  studentEmail String
+  departmentId String // routes the request to that department's sub admin
+  department   Department             @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  academicYear String
+  semester     String
+  status       IrregularStatus        @default(PENDING)
+  image        Bytes?
+  imageMime    String?
+  aiExtracted  Json? // what Gemini read from the image, for the reviewer
+  aiUsed       Boolean                @default(false)
+  rejectReason String?
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  revokedAt    DateTime? // set when an approval is later revoked (doesn't count toward the upload limit)
+  createdAt    DateTime               @default(now())
+  items        IrregularRequestItem[]
+
+  @@index([studentEmail, academicYear, semester])
+  @@index([departmentId, status])
+}
+
+model IrregularRequestItem {
+  id                   String             @id @default(cuid())
+  requestId            String
+  request              IrregularRequest   @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  teachingAssignmentId String
+  teachingAssignment   TeachingAssignment @relation(fields: [teachingAssignmentId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, teachingAssignmentId])
+}

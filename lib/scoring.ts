@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import { readSystemSettings } from '@/lib/settings';
 import { writeAuditLog } from '@/lib/audit';
-import { getGemini, GEMINI_MODEL, describeGeminiError, withGeminiRetry } from '@/lib/gemini';
+import { describeAiError, generateAi } from '@/lib/ai';
+import { parseJsonObject } from '@/lib/ai-fallback';
 
 // Server-only scoring helpers. These are NOT server actions: callers must do
 // their own authorization checks before using them.
@@ -90,9 +91,12 @@ export async function computeFacultySummary(professorId: string, academicYear?: 
   let isAiAvailable = true;
 
   try {
-    const aiPromise = withGeminiRetry(() => getGemini().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: `You are a warm, professional academic performance coach at the University of the Assumption.
+    // 30-second timeout per provider keeps a slow AI call from blocking the rankings page
+    const response = await generateAi({
+      purpose: 'general',
+      json: true,
+      timeoutMs: 30000,
+      prompt: `You are a warm, professional academic performance coach at the University of the Assumption.
       Your role is to read through anonymous student evaluation feedback and the numerical cluster averages for a faculty member and write a personal,
       encouraging, and honest summary addressed directly TO the faculty member (use "you" and "your").
 
@@ -116,22 +120,14 @@ export async function computeFacultySummary(professorId: string, academicYear?: 
 
       Student feedback comments:
       - ${feedbackData}`,
-    }));
+    });
 
-    // 30-second timeout guard — prevents slow Gemini calls from blocking rankings page
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('AI request timed out after 30 seconds')), 30000)
-    );
-
-    const response = await Promise.race([aiPromise, timeoutPromise]);
-    const text = response.text || '{}';
-    const match = text.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(match ? match[0] : text);
+    const parsed = parseJsonObject(response.text || '{}') as { summary?: string; score?: unknown };
 
     summaryText = parsed.summary || summaryText;
     ratingScore = typeof parsed.score === 'number' ? Math.min(100, Math.max(0, parsed.score)) : ratingScore;
   } catch (e) {
-    summaryText = describeGeminiError(e);
+    summaryText = describeAiError(e);
     isAiAvailable = false;
   }
 

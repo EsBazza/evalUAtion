@@ -106,6 +106,20 @@ export async function submitProfessorEvaluation(input: unknown) {
     }
     const section = assignment.section;
 
+    // Irregular students: an approved schedule limits them to its classes, and a
+    // revoked approval blocks evaluating until a new schedule is approved
+    const latestIrregular = await prisma.irregularRequest.findFirst({
+      where: { studentEmail: student.email, academicYear, semester, OR: [{ status: 'APPROVED' }, { revokedAt: { not: null } }] },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true, items: { where: { teachingAssignmentId: assignment.id }, select: { id: true } } },
+    });
+    if (latestIrregular?.status === 'APPROVED' && latestIrregular.items.length === 0) {
+      return { success: false, error: 'This class is not on your approved irregular schedule.' };
+    }
+    if (latestIrregular && latestIrregular.status !== 'APPROVED') {
+      return { success: false, error: 'Your approved schedule was revoked. Please upload a new schedule for review.' };
+    }
+
     // The server picks the template; the client can't choose a different one
     const template = await findActiveTemplate(section.department.level, section.departmentId);
     if (!template) {

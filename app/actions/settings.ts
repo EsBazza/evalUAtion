@@ -38,6 +38,20 @@ export async function updateSystemSettings(academicYear: string, semester: strin
 
   // If the term changed, regenerate all section access codes for the new term (all-or-nothing)
   let codesRotated = false;
+  if (termChanged && currentSettings) {
+    // Schedule photos from the old term are never reviewed now; delete them
+    try {
+      await prisma.irregularRequest.updateMany({
+        where: {
+          image: { not: null },
+          NOT: { academicYear, semester },
+        },
+        data: { image: null, imageMime: null },
+      });
+    } catch (err) {
+      console.error("Failed to clear old irregular schedule images:", err);
+    }
+  }
   if (termChanged) {
     try {
       await regenerateAllSectionCodes(academicYear, semester);

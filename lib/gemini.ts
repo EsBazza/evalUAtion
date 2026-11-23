@@ -40,15 +40,35 @@ export async function withGeminiRetry<T>(call: () => Promise<T>, delaysMs: numbe
   }
 }
 
-/** Maps a Gemini failure to a message that is safe to show users (no internals). */
-export function describeGeminiError(e: unknown): string {
+// ---------------------------------------------------------------------------
+// Gemini is the BACKUP provider (DeepSeek is primary, see lib/ai.ts).
+// Irregular-student schedule reading backs up to its OWN key from a separate
+// Google project. It never uses GEMINI_API_KEY, and other features never use it.
+// ---------------------------------------------------------------------------
+
+let scheduleClient: GoogleGenAI | null = null;
+
+/** The schedule-reading key, or null. Reads only GEMINI_SCHEDULE_API_KEY. */
+export function resolveScheduleApiKey(env: Record<string, string | undefined> = process.env): string | null {
+  const key = env.GEMINI_SCHEDULE_API_KEY?.replace(/"/g, '').trim();
+  return key || null;
+}
+
+export function getScheduleGemini(): GoogleGenAI {
+  if (!scheduleClient) {
+    const apiKey = resolveScheduleApiKey();
+    if (!apiKey) throw new Error('GEMINI_SCHEDULE_API_KEY is not configured.');
+    scheduleClient = new GoogleGenAI({ apiKey });
+  }
+  return scheduleClient;
+}
+
+/** Maps a schedule-reading failure to a message that is safe to show students. */
+export function describeScheduleAiError(e: unknown): string {
   const reason = e instanceof Error ? e.message : String(e);
-  console.error('Gemini processing error:', reason);
-  if (reason.includes('API_KEY') || reason.includes('API key') || reason.includes('401') || reason.includes('not configured')) {
-    return 'AI summary unavailable: the Gemini API key is missing or invalid.';
+  console.error('Schedule AI error:', reason);
+  if (reason.includes('quota') || reason.includes('429') || reason.includes('RESOURCE_EXHAUSTED')) {
+    return 'Automatic reading is busy right now. Please choose your subjects manually.';
   }
-  if (reason.includes('quota') || reason.includes('429')) {
-    return 'AI summary unavailable: Gemini API quota exceeded. Try again later.';
-  }
-  return 'AI summary generation failed. Please try again later.';
+  return 'We could not read your schedule automatically. Please choose your subjects manually.';
 }

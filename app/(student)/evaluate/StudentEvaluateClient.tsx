@@ -16,6 +16,8 @@ import { signOut } from 'next-auth/react';
 import { Footer } from '@/components/layout/Footer';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getMyIrregularStatus, type AssignmentOption } from '@/app/actions/irregular';
+import { IrregularFlow, type IrregularStatus } from '@/components/evaluate/IrregularFlow';
 
 const EducationLevelEnum = z.enum(["JHS", "SHS", "COLLEGE", "GRADUATE"]);
 
@@ -142,6 +144,53 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   
   const [sectionCode, setSectionCode] = useState('');
   const [isVerifyingCode, setIsVerifyingCode] = useState(false);
+
+  // Irregular students: approved classes replace the section-code flow
+  const [irregular, setIrregular] = useState<IrregularStatus | null>(null);
+  const [showIrregularUpload, setShowIrregularUpload] = useState(false);
+  const approvedRef = useRef<AssignmentOption[] | null>(null);
+  const irregularApproved = irregular?.status === 'APPROVED';
+  const irregularPending = irregular?.status === 'PENDING';
+
+  const refreshIrregular = () =>
+    getMyIrregularStatus()
+      .then(st => {
+        approvedRef.current = st.status === 'APPROVED' ? st.assignments : null;
+        setIrregular(st as IrregularStatus);
+      })
+      .catch(() => setIrregular(null));
+
+  useEffect(() => {
+    refreshIrregular();
+  }, []);
+
+  /** For approved irregular students, keep only the classes on their approved schedule. */
+  type SectionProfessor = Awaited<ReturnType<typeof getProfessorsBySection>>[number];
+  const onlyApproved = (profs: SectionProfessor[]) => {
+    const approved = approvedRef.current;
+    if (!approved) return profs;
+    return profs
+      .map(p => ({
+        ...p,
+        teachingAssignments: (p.teachingAssignments || []).filter(ta =>
+          approved.some(a => a.professorId === p.id && a.sectionId === ta.sectionId && a.subjectId === ta.subjectId)
+        ),
+      }))
+      .filter(p => p.teachingAssignments.length > 0);
+  };
+
+  const handleEvaluateIrregular = (a: AssignmentOption) => {
+    setDepartments([{ id: a.departmentId, name: a.departmentName, level: a.level }]);
+    setSections([{ id: a.sectionId, name: a.sectionName, departmentId: a.departmentId }]);
+    setValue('level', a.level as SelectionFormValues['level']);
+    setValue('departmentId', a.departmentId);
+    setValue('sectionId', a.sectionId);
+    setSelectedProf({ id: a.professorId, name: a.professorName });
+    setSelectedSubject({ id: a.subjectId, name: a.subjectName, code: a.subjectCode });
+    evaluationForm.reset();
+    setCurrentClusterIndex(0);
+    setWizardStep(2);
+  };
 
   const prevSectionIdRef = useRef<string>('');
   const prevLevelRef = useRef<string>('');
@@ -375,7 +424,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
       prevLevelRef.current = selectedLevel || '';
       prevDeptIdRef.current = selectedDepartmentId || '';
 
-      getProfessorsBySection(selectedSectionId).then(setProfessors);
+      getProfessorsBySection(selectedSectionId).then(ps => setProfessors(onlyApproved(ps)));
       getCompletedEvaluations(selectedSectionId).then(setCompletedProfs);
       
       if (selectedLevel === 'JHS' || selectedLevel === 'SHS') {
@@ -447,6 +496,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
       const updatedCompleted = [...completedProfs, completedKey];
       setCompletedProfs(updatedCompleted);
       toast.success(`Evaluation for ${selectedProf.name} submitted successfully!`);
+      if (irregularApproved) refreshIrregular();
       
       clearFormProgress();
       evaluationForm.reset();
@@ -692,7 +742,19 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
               exit={{ opacity: 0, y: -10 }}
               className="space-y-6"
             >
-              {allTasksCompleted ? (
+              {irregular && (irregularApproved || irregularPending || showIrregularUpload) ? (
+                <IrregularFlow
+                  status={irregular}
+                  showUpload={showIrregularUpload}
+                  onShowUpload={() => setShowIrregularUpload(true)}
+                  onCancelUpload={() => setShowIrregularUpload(false)}
+                  onSubmitted={() => {
+                    setShowIrregularUpload(false);
+                    refreshIrregular();
+                  }}
+                  onEvaluate={handleEvaluateIrregular}
+                />
+              ) : allTasksCompleted ? (
                 <Card className="border border-border/80 bg-card overflow-hidden shadow-xl max-w-2xl mx-auto relative">
                   {/* Decorative university branding gradient bar */}
                   <div className="h-2 bg-gradient-to-r from-ua-navy via-ua-gold to-ua-navy" />
@@ -810,6 +872,18 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                       )}
                     </CardContent>
                   </Card>
+
+                  {/* Irregular students: link to upload a schedule, or the rejected notice */}
+                  {irregular && !selectedSectionId && (
+                    <IrregularFlow
+                      status={irregular}
+                      showUpload={false}
+                      onShowUpload={() => setShowIrregularUpload(true)}
+                      onCancelUpload={() => setShowIrregularUpload(false)}
+                      onSubmitted={refreshIrregular}
+                      onEvaluate={handleEvaluateIrregular}
+                    />
+                  )}
 
                   {/* Professor Selection Cards */}
                   {selectedSectionId && (

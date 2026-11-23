@@ -60,7 +60,7 @@ export function AppShell({
 
   // Filter items into Workflow vs Utility
   const workflowIds = ["departments", "templates", "rankings"]
-  const utilityIds = ["logs", "settings"]
+  const utilityIds = ["irregular", "logs", "settings"]
 
   const workflowItems = navItems
     .filter(item => workflowIds.includes(item.id))
@@ -68,6 +68,7 @@ export function AppShell({
 
   const utilityItems = navItems
     .filter(item => utilityIds.includes(item.id))
+    .sort((a, b) => utilityIds.indexOf(a.id) - utilityIds.indexOf(b.id))
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-background text-foreground font-sans">

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, Suspense } from 'react';
-import { Award, ShieldAlert, Settings, FolderKanban, FileSpreadsheet } from 'lucide-react';
+import { Award, ShieldAlert, Settings, FolderKanban, FileSpreadsheet, FileCheck } from 'lucide-react';
 import { AppShell } from '@/components/ui-ua/app-shell';
 import { getAdminSessionUser } from '@/app/actions/admin';
 
@@ -9,6 +9,7 @@ const navItems = [
   { id: 'rankings', label: 'Rankings Ledger', href: '/admin', icon: Award },
   { id: 'departments', label: 'Faculty & Dept Manage', href: '/admin/management', icon: FolderKanban },
   { id: 'templates', label: 'Manage Templates', href: '/admin/templates', icon: FileSpreadsheet },
+  { id: 'irregular', label: 'Irregular Students', href: '/admin/irregular', icon: FileCheck },
   { id: 'logs', label: 'Activity Logs', href: '/admin?tab=logs', icon: ShieldAlert },
   { id: 'settings', label: 'System Settings', href: '/admin?tab=settings', icon: Settings }
 ];
@@ -21,7 +22,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   }, []);
 
   const filteredNavItems = currentUser?.role === 'SUB_ADMIN'
-    ? navItems.filter(item => item.id === 'rankings')
+    ? navItems.filter(item => item.id === 'rankings' || item.id === 'irregular')
     : navItems;
 
   return (

@@ -257,10 +257,8 @@ export interface AttendanceLogFilters {
   pageSize: number;
 }
 
-export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters) {
-  await requireAdmin();
-  filters = { ...filters, page: Math.max(1, Math.floor(filters.page) || 1), pageSize: Math.min(500, Math.max(1, Math.floor(filters.pageSize) || 25)) };
-  const offset = (filters.page - 1) * filters.pageSize;
+/** Attendance filters as SQL over the `lr` (latest completed receipt) row. */
+function attendanceWhere(filters: Omit<AttendanceLogFilters, 'page' | 'pageSize'>): Prisma.Sql {
   const conditions: Prisma.Sql[] = [];
 
   if (filters.search?.trim()) {
@@ -268,7 +266,7 @@ export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters)
     conditions.push(Prisma.sql`(lr."studentEmail" ILIKE ${searchPattern} OR u."name" ILIKE ${searchPattern})`);
   }
   if (filters.departments && filters.departments.length > 0) {
-    conditions.push(Prisma.sql`s."departmentId" IN (${Prisma.join(filters.departments)})`);
+    conditions.push(Prisma.sql`d.id IN (${Prisma.join(filters.departments)})`);
   }
   if (filters.sections && filters.sections.length > 0) {
     conditions.push(Prisma.sql`lr."sectionId" IN (${Prisma.join(filters.sections)})`);
@@ -280,46 +278,87 @@ export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters)
     conditions.push(Prisma.sql`lr."semester" IN (${Prisma.join(filters.semesters)})`);
   }
 
-  const whereClause = conditions.length > 0 
-    ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` 
-    : Prisma.empty;
+  return conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty;
+}
 
-  const logs = await prisma.$queryRaw<any[]>`
+/**
+ * Each student's most recent receipt from a COMPLETED set of evaluations:
+ * - regular students: every class in that section evaluated for the term;
+ * - approved irregular students: every class on their approved schedule evaluated.
+ * `irregularDepartmentId` is set for irregular students.
+ */
+const LATEST_COMPLETED_RECEIPTS = Prisma.sql`
+  latest_receipts AS (
+    SELECT DISTINCT ON (er."studentEmail")
+      er.id,
+      er."studentEmail",
+      er."sectionId",
+      er."academicYear",
+      er."semester",
+      er."createdAt" AS "mostRecentSubmitted",
+      ir."departmentId" AS "irregularDepartmentId"
+    FROM "EvaluationReceipt" er
+    LEFT JOIN "IrregularRequest" ir
+      ON ir."studentEmail" = er."studentEmail"
+      AND ir."academicYear" = er."academicYear"
+      AND ir."semester" = er."semester"
+      AND ir."status" = 'APPROVED'
+    WHERE
+      (
+        ir.id IS NULL
+        AND (
+          SELECT COUNT(*)
+          FROM "EvaluationReceipt" er2
+          WHERE er2."studentEmail" = er."studentEmail"
+            AND er2."sectionId" = er."sectionId"
+            AND er2."academicYear" = er."academicYear"
+            AND er2."semester" = er."semester"
+        ) = (
+          SELECT COUNT(*)
+          FROM "TeachingAssignment" ta
+          WHERE ta."sectionId" = er."sectionId"
+        )
+        AND (
+          SELECT COUNT(*)
+          FROM "TeachingAssignment" ta
+          WHERE ta."sectionId" = er."sectionId"
+        ) > 0
+      )
+      OR (
+        ir.id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM "IrregularRequestItem" iri
+          JOIN "TeachingAssignment" ta ON ta.id = iri."teachingAssignmentId"
+          WHERE iri."requestId" = ir.id
+            AND NOT EXISTS (
+              SELECT 1 FROM "EvaluationReceipt" r
+              WHERE r."studentEmail" = er."studentEmail"
+                AND r."academicYear" = er."academicYear"
+                AND r."semester" = er."semester"
+                AND r."professorId" = ta."professorId"
+                AND r."sectionId" = ta."sectionId"
+                AND r."subjectId" = ta."subjectId"
+            )
+        )
+      )
+    ORDER BY er."studentEmail", er."createdAt" DESC, er.id DESC
+  )`;
+
+const ATTENDANCE_JOINS = Prisma.sql`
+  LEFT JOIN "User" u ON lr."studentEmail" = u.email
+  LEFT JOIN "Section" s ON lr."sectionId" = s.id
+  LEFT JOIN "Department" d ON d.id = COALESCE(lr."irregularDepartmentId", s."departmentId")`;
+
+function attendanceRowsQuery(whereClause: Prisma.Sql, page?: { limit: number; offset: number }) {
+  return Prisma.sql`
     WITH first_submissions AS (
       SELECT "studentEmail", MIN("createdAt") AS "firstSubmitted"
       FROM "EvaluationReceipt"
       GROUP BY "studentEmail"
     ),
-    latest_receipts AS (
-      SELECT DISTINCT ON ("studentEmail")
-        id,
-        "studentEmail",
-        "sectionId",
-        "academicYear",
-        "semester",
-        "createdAt" AS "mostRecentSubmitted"
-      FROM "EvaluationReceipt" er
-      WHERE 
-        (
-          SELECT COUNT(*) 
-          FROM "EvaluationReceipt" er2 
-          WHERE er2."studentEmail" = er."studentEmail" 
-            AND er2."sectionId" = er."sectionId" 
-            AND er2."academicYear" = er."academicYear" 
-            AND er2."semester" = er."semester"
-        ) = (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        )
-        AND (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        ) > 0
-      ORDER BY "studentEmail", "createdAt" DESC, id DESC
-    )
-    SELECT 
+    ${LATEST_COMPLETED_RECEIPTS}
+    SELECT
       lr.id,
       lr."studentEmail",
       lr."sectionId",
@@ -328,51 +367,31 @@ export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters)
       lr."mostRecentSubmitted",
       fs."firstSubmitted",
       u.name AS "studentName",
-      s.name AS "sectionName",
+      CASE WHEN lr."irregularDepartmentId" IS NOT NULL THEN 'Irregular' ELSE s.name END AS "sectionName",
       d.name AS "departmentName",
       d.level AS "level"
     FROM latest_receipts lr
     JOIN first_submissions fs ON lr."studentEmail" = fs."studentEmail"
-    LEFT JOIN "User" u ON lr."studentEmail" = u.email
-    LEFT JOIN "Section" s ON lr."sectionId" = s.id
-    LEFT JOIN "Department" d ON s."departmentId" = d.id
+    ${ATTENDANCE_JOINS}
     ${whereClause}
     ORDER BY lr."mostRecentSubmitted" DESC, lr.id DESC
-    LIMIT ${filters.pageSize} OFFSET ${offset};
+    ${page ? Prisma.sql`LIMIT ${page.limit} OFFSET ${page.offset}` : Prisma.empty};
   `;
+}
+
+export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters) {
+  await requireAdmin();
+  filters = { ...filters, page: Math.max(1, Math.floor(filters.page) || 1), pageSize: Math.min(500, Math.max(1, Math.floor(filters.pageSize) || 25)) };
+  const offset = (filters.page - 1) * filters.pageSize;
+  const whereClause = attendanceWhere(filters);
+
+  const logs = await prisma.$queryRaw<any[]>(attendanceRowsQuery(whereClause, { limit: filters.pageSize, offset }));
 
   const countQuery = await prisma.$queryRaw<any[]>`
-    WITH latest_receipts AS (
-      SELECT DISTINCT ON ("studentEmail")
-        "studentEmail",
-        "sectionId",
-        "academicYear",
-        "semester"
-      FROM "EvaluationReceipt" er
-      WHERE 
-        (
-          SELECT COUNT(*) 
-          FROM "EvaluationReceipt" er2 
-          WHERE er2."studentEmail" = er."studentEmail" 
-            AND er2."sectionId" = er."sectionId" 
-            AND er2."academicYear" = er."academicYear" 
-            AND er2."semester" = er."semester"
-        ) = (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        )
-        AND (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        ) > 0
-    )
+    WITH ${LATEST_COMPLETED_RECEIPTS}
     SELECT COUNT(*)::integer AS count
     FROM latest_receipts lr
-    LEFT JOIN "User" u ON lr."studentEmail" = u.email
-    LEFT JOIN "Section" s ON lr."sectionId" = s.id
-    LEFT JOIN "Department" d ON s."departmentId" = d.id
+    ${ATTENDANCE_JOINS}
     ${whereClause};
   `;
 
@@ -387,84 +406,7 @@ export async function getEvaluationAttendanceLogs(filters: AttendanceLogFilters)
 
 export async function getEvaluationAttendanceLogsForExport(filters: Omit<AttendanceLogFilters, 'page' | 'pageSize'>) {
   await requireAdmin();
-  const conditions: Prisma.Sql[] = [];
-
-  if (filters.search?.trim()) {
-    const searchPattern = `%${filters.search.trim()}%`;
-    conditions.push(Prisma.sql`(lr."studentEmail" ILIKE ${searchPattern} OR u."name" ILIKE ${searchPattern})`);
-  }
-  if (filters.departments && filters.departments.length > 0) {
-    conditions.push(Prisma.sql`s."departmentId" IN (${Prisma.join(filters.departments)})`);
-  }
-  if (filters.sections && filters.sections.length > 0) {
-    conditions.push(Prisma.sql`lr."sectionId" IN (${Prisma.join(filters.sections)})`);
-  }
-  if (filters.academicYears && filters.academicYears.length > 0) {
-    conditions.push(Prisma.sql`lr."academicYear" IN (${Prisma.join(filters.academicYears)})`);
-  }
-  if (filters.semesters && filters.semesters.length > 0) {
-    conditions.push(Prisma.sql`lr."semester" IN (${Prisma.join(filters.semesters)})`);
-  }
-
-  const whereClause = conditions.length > 0 
-    ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` 
-    : Prisma.empty;
-
-  return prisma.$queryRaw<any[]>`
-    WITH first_submissions AS (
-      SELECT "studentEmail", MIN("createdAt") AS "firstSubmitted"
-      FROM "EvaluationReceipt"
-      GROUP BY "studentEmail"
-    ),
-    latest_receipts AS (
-      SELECT DISTINCT ON ("studentEmail")
-        id,
-        "studentEmail",
-        "sectionId",
-        "academicYear",
-        "semester",
-        "createdAt" AS "mostRecentSubmitted"
-      FROM "EvaluationReceipt" er
-      WHERE 
-        (
-          SELECT COUNT(*) 
-          FROM "EvaluationReceipt" er2 
-          WHERE er2."studentEmail" = er."studentEmail" 
-            AND er2."sectionId" = er."sectionId" 
-            AND er2."academicYear" = er."academicYear" 
-            AND er2."semester" = er."semester"
-        ) = (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        )
-        AND (
-          SELECT COUNT(*) 
-          FROM "TeachingAssignment" ta 
-          WHERE ta."sectionId" = er."sectionId"
-        ) > 0
-      ORDER BY "studentEmail", "createdAt" DESC, id DESC
-    )
-    SELECT 
-      lr.id,
-      lr."studentEmail",
-      lr."sectionId",
-      lr."academicYear",
-      lr."semester",
-      lr."mostRecentSubmitted",
-      fs."firstSubmitted",
-      u.name AS "studentName",
-      s.name AS "sectionName",
-      d.name AS "departmentName",
-      d.level AS "level"
-    FROM latest_receipts lr
-    JOIN first_submissions fs ON lr."studentEmail" = fs."studentEmail"
-    LEFT JOIN "User" u ON lr."studentEmail" = u.email
-    LEFT JOIN "Section" s ON lr."sectionId" = s.id
-    LEFT JOIN "Department" d ON s."departmentId" = d.id
-    ${whereClause}
-    ORDER BY lr."mostRecentSubmitted" DESC, lr.id DESC;
-  `;
+  return prisma.$queryRaw<any[]>(attendanceRowsQuery(attendanceWhere(filters)));
 }
 
 export async function getEvaluationReceiptFilters() {

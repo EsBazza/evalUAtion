@@ -783,7 +783,7 @@ function AdminDashboardContent() {
                     <Card className="lg:col-span-3 flex flex-col h-full border border-border/80">
                       <CardHeader className="border-b border-border/40 pb-4 flex flex-row items-center justify-between">
                         <CardTitle className="text-sm font-bold uppercase tracking-wider text-ua-navy dark:text-ua-gold">
-                          Gemini AI Summary
+                          AI Summary
                         </CardTitle>
                         <span className="text-[10px] bg-ua-gold/20 text-ua-navy dark:text-ua-gold font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
                           Overall Performance

@@ -345,7 +345,7 @@ export default function TemplatesDashboard() {
                 <div className="animate-spin rounded-full h-8 w-8 border-2 border-ua-navy border-t-transparent dark:border-ua-gold" />
                 <p className="text-sm font-bold text-foreground">AI is analyzing document...</p>
                 <p className="text-xs text-muted-foreground max-w-xs text-center leading-relaxed">
-                  Extracting evaluation clusters, questions, and scoring fields using Gemini.
+                  Extracting evaluation clusters, questions, and scoring fields using AI.
                 </p>
               </div>
             ) : (

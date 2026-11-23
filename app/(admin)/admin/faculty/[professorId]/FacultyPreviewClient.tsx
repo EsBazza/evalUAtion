@@ -106,7 +106,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
         toast.error(res.message || "Failed to process qualitative summary.");
       }
     } catch (e: any) {
-      toast.error(e.message || "Gemini processing error occurred.");
+      toast.error(e.message || "AI processing error occurred.");
     } finally {
       setIsProcessing(false);
     }
@@ -413,13 +413,13 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
         </CardContent>
       </Card>
 
-      {/* 5. Gemini AI Evaluation Sentiment Analysis */}
+      {/* 5. AI Evaluation Sentiment Analysis */}
       <Card className="relative overflow-hidden border-border/60">
         <div className="absolute top-0 left-0 w-1.5 h-full bg-ua-navy dark:bg-ua-gold" />
         <CardHeader className="border-b border-border/40 bg-muted/10 pb-4 flex flex-row justify-between items-center flex-wrap gap-2">
           <CardTitle className="text-xs font-bold uppercase tracking-widest flex items-center gap-2">
             <BrainCircuit className="size-4 text-ua-navy dark:text-ua-gold" />
-            Gemini AI Evaluation Sentiment Analysis
+            AI Evaluation Sentiment Analysis
           </CardTitle>
           <div className="flex items-center gap-3">
             {aiSummary && (
@@ -440,7 +440,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
         </CardHeader>
         <CardContent className="p-6">
           {loading ? (
-            <p className="text-muted-foreground font-medium animate-pulse py-4">Syncing insights with Gemini...</p>
+            <p className="text-muted-foreground font-medium animate-pulse py-4">Syncing AI insights...</p>
           ) : aiSummary ? (
             <blockquote className="border-l-4 border-ua-gold/40 pl-4 py-1 italic font-serif text-lg text-ua-navy dark:text-ua-gold leading-relaxed">
               "{aiSummary.summaryText}"

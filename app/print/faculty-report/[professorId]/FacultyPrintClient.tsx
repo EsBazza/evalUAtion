@@ -199,7 +199,7 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
         <CardHeader className="border-b border-slate-100 pb-3 bg-slate-50/30 pl-6 pr-6 flex flex-row justify-between items-center">
           <CardTitle className="text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 text-slate-700">
             <BrainCircuit className="size-4 text-[#0B2F64]" />
-            Gemini AI Sentiment Analysis
+            AI Sentiment Analysis
           </CardTitle>
           {aiSummary && (
             <span className="text-[9px] bg-slate-100 border border-slate-200 text-slate-700 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">

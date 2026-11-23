@@ -200,7 +200,14 @@ AUTH_SECRET="random-secret"              # npx auth secret
 AUTH_URL="https://evaluate.ua-cit.com"    # public URL (production)
 GOOGLE_CLIENT_ID="your-google-oauth-client-id"
 GOOGLE_CLIENT_SECRET="your-google-oauth-client-secret"
-GEMINI_API_KEY="your-gemini-api-key"
+# AI: DeepSeek is the primary provider for every AI feature. Gemini is the backup,
+# used automatically when DeepSeek runs out of balance (402), is rate limited (429) or fails.
+DEEPSEEK_API_KEY="your-deepseek-api-key"
+# DEEPSEEK_MODEL="deepseek-flash"   # optional; default deepseek-flash (supports images)
+GEMINI_API_KEY="your-gemini-api-key"            # backup for summaries, scoring, template import
+# Backup for irregular-student schedule reading only. Create it in a SEPARATE Google
+# project so it has its own quota; schedule reading never uses GEMINI_API_KEY.
+GEMINI_SCHEDULE_API_KEY="your-schedule-gemini-api-key"
 
 # Required. Encrypts audit logs; keep it secret and the same on every server.
 # node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"

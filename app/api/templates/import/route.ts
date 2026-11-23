@@ -3,13 +3,9 @@ import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { writeAuditLog } from '@/lib/audit';
 import { requireAdmin } from '@/lib/authz';
-import { withGeminiRetry } from '@/lib/gemini';
+import { describeAiError, generateAi } from '@/lib/ai';
 import mammoth from 'mammoth';
 import { EducationLevel } from '@prisma/client';
-import { GoogleGenAI } from '@google/genai';
-
-// Use the lightweight preview model for all AI template work
-const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 const ALLOWED_EXTENSIONS = ['.txt', '.docx'] as const;
 const ALLOWED_MIME_TYPES = [
@@ -19,14 +15,8 @@ const ALLOWED_MIME_TYPES = [
 ];
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB hard cap
 
-function getApiKey(): string {
-  const raw = process.env.GEMINI_API_KEY;
-  if (!raw) throw new Error('GEMINI_API_KEY environment variable is not configured.');
-  return raw.replace(/"/g, '').trim();
-}
-
 function stripMarkdownFences(text: string): string {
-  // Gemini sometimes wraps JSON in ```json ... ``` — strip it before parsing
+  // Models sometimes wrap JSON in ```json ... ``` — strip it before parsing
   return text
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/i, '')
@@ -117,9 +107,7 @@ export async function POST(request: NextRequest) {
       ? rawText.slice(0, 16000) + '\n\n[Document truncated for processing]'
       : rawText;
 
-    // ── Gemini AI Parsing ───────────────────────────────────────────────────
-    const apiKey = getApiKey();
-    const ai = new GoogleGenAI({ apiKey });
+    // ── AI Parsing (DeepSeek, Gemini backup) ────────────────────────────────
 
     const systemPrompt = `You are an expert data extraction assistant for a university faculty evaluation system.
 Read the provided raw text from a university evaluation form and convert it into a strict JSON object.
@@ -156,26 +144,18 @@ EXTRACTION RULES:
 9. Return ONLY the JSON object. No markdown fences, no explanation.`;
 
     let responseText: string;
+    let aiProvider: string;
     try {
-      // Retries Google's temporary "high demand" (503) errors before giving up
-      const response = await withGeminiRetry(() => ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: `${systemPrompt}\n\nDocument Text:\n${truncatedText}`,
-        config: {
-          responseMimeType: 'application/json',
-        },
-      }));
-      responseText = response.text ?? '';
-    } catch (aiErr: any) {
-      console.error('Gemini API error during template import:', aiErr);
-      const message = aiErr?.message || 'Gemini API call failed';
-      if (message.includes('API_KEY') || message.includes('401')) {
-        return NextResponse.json({ success: false, error: 'AI service authentication failed. Check GEMINI_API_KEY.' }, { status: 500 });
-      }
-      if (message.includes('quota') || message.includes('429')) {
-        return NextResponse.json({ success: false, error: 'AI quota exceeded. Please try again in a few minutes.' }, { status: 429 });
-      }
-      return NextResponse.json({ success: false, error: `AI parsing failed: ${message}` }, { status: 500 });
+      // DeepSeek first; Gemini takes over if DeepSeek is out of quota or failing
+      const response = await generateAi({
+        purpose: 'general',
+        json: true,
+        prompt: `${systemPrompt}\n\nDocument Text:\n${truncatedText}`,
+      });
+      responseText = response.text;
+      aiProvider = response.provider === 'deepseek' ? 'DeepSeek' : 'Gemini (backup)';
+    } catch (aiErr) {
+      return NextResponse.json({ success: false, error: describeAiError(aiErr, 'Template import') }, { status: 503 });
     }
 
     // ── Parse AI Output ─────────────────────────────────────────────────────
@@ -266,7 +246,7 @@ EXTRACTION RULES:
     });
 
     await writeAuditLog('TEMPLATE_IMPORT', {
-      desc: `Imported template "${title.trim()}" from "${file.name}" via Gemini AI (${GEMINI_MODEL})`,
+      desc: `Imported template "${title.trim()}" from "${file.name}" via ${aiProvider} AI`,
     });
 
     return NextResponse.json({ success: true, templateId: template.id });
