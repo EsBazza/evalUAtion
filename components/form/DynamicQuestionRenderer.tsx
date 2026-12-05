@@ -16,9 +16,10 @@ interface DynamicQuestionRendererProps {
     options?: any; // String array
   };
   control: any;
+  allowNotApplicable?: boolean;
 }
 
-export function DynamicQuestionRenderer({ question, control }: DynamicQuestionRendererProps) {
+export function DynamicQuestionRenderer({ question, control, allowNotApplicable = false }: DynamicQuestionRendererProps) {
   const optionsList = Array.isArray(question.options) ? (question.options as string[]) : [];
 
   return (
@@ -34,7 +35,7 @@ export function DynamicQuestionRenderer({ question, control }: DynamicQuestionRe
           <Controller
             name={`answers.${question.id}.score`}
             control={control}
-            rules={{ validate: (val) => typeof val === 'number' || "This rating is required" }}
+            rules={{ validate: (val) => typeof val === 'number' || (allowNotApplicable && val === 'NA') || "This rating is required" }}
             render={({ field, fieldState: { error } }) => (
               <div className="space-y-2">
                 <ScaleInput
@@ -42,6 +43,7 @@ export function DynamicQuestionRenderer({ question, control }: DynamicQuestionRe
                   onChange={field.onChange}
                   max={5}
                   error={!!error}
+                  allowNotApplicable={allowNotApplicable}
                 />
                 {error && <p className="text-xs font-bold text-ua-crimson mt-1">{error.message}</p>}
               </div>
@@ -54,7 +56,7 @@ export function DynamicQuestionRenderer({ question, control }: DynamicQuestionRe
           <Controller
             name={`answers.${question.id}.score`}
             control={control}
-            rules={{ validate: (val) => typeof val === 'number' || "This rating is required" }}
+            rules={{ validate: (val) => typeof val === 'number' || (allowNotApplicable && val === 'NA') || "This rating is required" }}
             render={({ field, fieldState: { error } }) => (
               <div className="space-y-2">
                 <ScaleInput
@@ -62,6 +64,7 @@ export function DynamicQuestionRenderer({ question, control }: DynamicQuestionRe
                   onChange={field.onChange}
                   max={4}
                   error={!!error}
+                  allowNotApplicable={allowNotApplicable}
                 />
                 {error && <p className="text-xs font-bold text-ua-crimson mt-1">{error.message}</p>}
               </div>

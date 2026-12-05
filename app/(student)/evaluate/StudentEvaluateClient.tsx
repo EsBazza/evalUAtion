@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { getDepartments, getSections, getProfessorsBySection, getEvaluationTemplate, submitProfessorEvaluation, getCompletedEvaluations, getSectionByCode } from '@/app/actions/student';
+import { getDepartments, getSections, getProfessorsBySection, getEvaluationTemplateFor, submitProfessorEvaluation, getCompletedEvaluations, getSectionByCode } from '@/app/actions/student';
 import { DynamicQuestionRenderer } from '@/components/form/DynamicQuestionRenderer';
 import { toast } from '@/components/ui-ua/toast';
 import { Button } from '@/components/ui-ua/button';
@@ -131,6 +131,8 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   const [sections, setSections] = useState<any[]>([]);
   const [professors, setProfessors] = useState<any[]>([]);
   const [template, setTemplate] = useState<any>(null);
+  // 'idle': no section+subject picked; 'loading': lookup in flight; 'ready': form found; 'missing': lookup returned null
+  const [templateStatus, setTemplateStatus] = useState<'idle' | 'loading' | 'ready' | 'missing'>('idle');
   const [completedProfs, setCompletedProfs] = useState<string[]>([]);
   
   // Wizard states
@@ -241,7 +243,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     mode: "onChange",
     shouldUnregister: false,
     defaultValues: {
-      answers: {} as Record<string, { score?: number; textVal?: string; jsonVal?: any }>
+      answers: {} as Record<string, { score?: number | 'NA'; textVal?: string; jsonVal?: any }>
     }
   });
 
@@ -304,7 +306,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
         if (data.sectionId) setValue('sectionId', data.sectionId);
         if (data.selectedProf) setSelectedProf(data.selectedProf);
         if (data.selectedSubject) setSelectedSubject(data.selectedSubject);
-        if (data.template) setTemplate(data.template);
         if (data.wizardStep) setWizardStep(data.wizardStep);
         if (data.currentClusterIndex !== undefined) setCurrentClusterIndex(data.currentClusterIndex);
         if (data.answers) {
@@ -328,7 +329,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
       sectionId: selectedSectionId,
       selectedProf,
       selectedSubject,
-      template,
       wizardStep,
       currentClusterIndex,
       answers
@@ -342,7 +342,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     selectedSectionId,
     selectedProf,
     selectedSubject,
-    template,
     wizardStep,
     currentClusterIndex,
     answers,
@@ -350,14 +349,15 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     isSigningOut
   ]);
 
-  // Safeguard: If we finished restoring but don't have a template or a selected professor for step 2+, fall back to step 1
+  // Safeguard: If we finished restoring but don't have a selected professor/subject for step 2+, fall back to step 1.
+  // A missing form is shown in step 2 instead, and a form still loading shows the loading screen.
   useEffect(() => {
-    if (isRestored && wizardStep > 1 && (!template || !selectedProf || !selectedSubject)) {
+    if (isRestored && wizardStep > 1 && (!selectedProf || !selectedSubject)) {
       setWizardStep(1);
       setSelectedProf(null);
       setSelectedSubject(null);
     }
-  }, [isRestored, wizardStep, template, selectedProf, selectedSubject]);
+  }, [isRestored, wizardStep, selectedProf, selectedSubject]);
 
   const clearFormProgress = () => {
     const saved = localStorage.getItem('ua_evaluation_progress');
@@ -371,7 +371,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
           sectionId: data.sectionId,
           selectedProf: null,
           selectedSubject: null,
-          template: null,
           wizardStep: 1,
           currentClusterIndex: 0,
           answers: {}
@@ -416,7 +415,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
       if (!isInitialRun && didChange) {
         setProfessors([]);
         setCompletedProfs([]);
-        setTemplate(null);
       }
 
       hasRestoredRef.current = true;
@@ -426,25 +424,44 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
 
       getProfessorsBySection(selectedSectionId).then(ps => setProfessors(onlyApproved(ps)));
       getCompletedEvaluations(selectedSectionId).then(setCompletedProfs);
-      
-      if (selectedLevel === 'JHS' || selectedLevel === 'SHS') {
-        getDepartments(selectedLevel as any).then((deps) => {
-          if (deps.length > 0) {
-            getEvaluationTemplate(selectedLevel as any, deps[0].id).then(setTemplate);
-          }
-        });
-      } else {
-        getEvaluationTemplate(selectedLevel as any, selectedDepartmentId).then(setTemplate);
-      }
     } else {
       setProfessors([]);
       setCompletedProfs([]);
-      setTemplate(null);
       prevSectionIdRef.current = '';
       prevLevelRef.current = '';
       prevDeptIdRef.current = '';
     }
   }, [selectedSectionId, selectedLevel, selectedDepartmentId, studentEmail, isRestored]);
+
+  // Each facilitator+subject can have its own form: resolve it whenever the section or subject changes.
+  // This also replaces any template from older saved progress, so a stored copy is never used as-is.
+  const selectedSubjectId: string | undefined = selectedSubject?.id;
+  useEffect(() => {
+    if (!isRestored) return;
+    setTemplate(null);
+    if (!selectedSectionId || !selectedSubjectId) {
+      setTemplateStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setTemplateStatus('loading');
+    getEvaluationTemplateFor(selectedSectionId, selectedSubjectId)
+      .then(t => {
+        if (cancelled) return;
+        setTemplate(t);
+        setTemplateStatus(t ? 'ready' : 'missing');
+        // Saved progress may point past the end of a form that has since changed
+        if (t) setCurrentClusterIndex(i => (i < t.clusters.length ? i : 0));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTemplate(null);
+        setTemplateStatus('missing');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSectionId, selectedSubjectId, isRestored]);
 
   const isClusterAnswered = (cluster: any) => {
     if (!cluster) return true;
@@ -453,7 +470,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
       const ans = answers[crit.id];
       if (!ans) return false;
       if (crit.type === 'SCALE_1_TO_5' || crit.type === 'SCALE_0_TO_4') {
-        return typeof ans.score === 'number';
+        return typeof ans.score === 'number' || (!!template?.allowNotApplicable && ans.score === 'NA');
       }
       if (crit.type === 'TEXT_LONG' || crit.type === 'RADIO_EXPECTATION') {
         return typeof ans.textVal === 'string' && ans.textVal.trim() !== "";
@@ -469,12 +486,16 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     if (!selectedProf || !template) return;
     setIsSubmitting(true);
     
-    const formattedAnswers = Object.entries(answers).map(([critId, val]: any) => ({
-      criterionId: critId,
-      score: typeof val.score === 'number' ? val.score : undefined,
-      textVal: val.textVal || undefined,
-      jsonVal: val.jsonVal || undefined,
-    }));
+    const formattedAnswers = Object.entries(answers).map(([critId, val]: any) =>
+      val.score === 'NA'
+        ? { criterionId: critId, notApplicable: true }
+        : {
+            criterionId: critId,
+            score: typeof val.score === 'number' ? val.score : undefined,
+            textVal: val.textVal || undefined,
+            jsonVal: val.jsonVal || undefined,
+          }
+    );
 
     try {
       // The server identifies the student from their session and picks the form itself
@@ -537,7 +558,8 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   };
 
 
-  const showLoading = wizardStep > 1 && (!template || !selectedProf);
+  // 'idle' also counts as loading: right after restore the per-subject lookup has not started yet
+  const showLoading = wizardStep > 1 && (!selectedProf || (templateStatus !== 'ready' && templateStatus !== 'missing'));
 
   if (showLoading) {
     return (
@@ -555,7 +577,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
         </header>
         <main className="flex-grow flex flex-col items-center justify-center space-y-4">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-ua-gold"></div>
-          <p className="text-sm font-medium text-muted-foreground animate-pulse">Restoring your evaluation progress...</p>
+          <p className="text-sm font-medium text-muted-foreground animate-pulse">Loading evaluation form...</p>
         </main>
         <Footer />
       </div>
@@ -900,10 +922,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                         <CardContent className="p-6">
                           {professors.length === 0 ? (
                             <div className="p-8 text-center bg-muted/20 border border-dashed rounded-lg font-medium text-muted-foreground">No instructors assigned to this section.</div>
-                          ) : !template ? (
-                            <div className="p-8 text-center bg-ua-gold/5 border border-ua-gold/25 rounded-lg text-ua-gold-dark dark:text-ua-gold font-medium">
-                              <p>No active evaluation form template registered for this level.</p>
-                            </div>
                           ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               {(() => {
@@ -973,7 +991,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                         </CardContent>
                       </Card>
 
-                      {professors.length > 0 && template && (
+                      {professors.length > 0 && (
                         <div className="flex justify-end pt-2">
                           <Button
                             type="button"
@@ -1015,6 +1033,36 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                   )}
                 </>
               )}
+            </motion.div>
+          )}
+
+          {/* STEP 2/3: No form for this facilitator's subject */}
+          {wizardStep > 1 && selectedProf && templateStatus === 'missing' && (
+            <motion.div
+              key="step-no-form"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="p-4 sm:p-0 space-y-4"
+            >
+              <div className="p-8 text-center bg-ua-gold/5 border border-ua-gold/25 rounded-lg text-ua-gold-dark dark:text-ua-gold font-medium">
+                <p>No active evaluation form registered for {selectedProf.name}{selectedSubject ? ` (${selectedSubject.code})` : ''}.</p>
+              </div>
+              <div className="flex justify-start">
+                <Button
+                  type="button"
+                  uaVariant="outline"
+                  onClick={() => {
+                    evaluationForm.reset();
+                    setSelectedProf(null);
+                    setSelectedSubject(null);
+                    setCurrentClusterIndex(0);
+                    setWizardStep(1);
+                  }}
+                >
+                  ← Back to Instructors
+                </Button>
+              </div>
             </motion.div>
           )}
 
@@ -1100,7 +1148,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                         </CardContent>
                       </Card>
                     )}
-                    <RatingScaleLegend level={template.level} scaleType={template.scaleType} />
+                    <RatingScaleLegend level={template.level} scaleType={template.scaleType} allowNotApplicable={!!template.allowNotApplicable} />
                   </div>
                 )}
 
@@ -1137,6 +1185,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                         key={criterion.id} 
                         question={criterion} 
                         control={evaluationForm.control} 
+                        allowNotApplicable={!!template.allowNotApplicable}
                       />
                     ))}
                   </div>
@@ -1199,6 +1248,8 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                           if (criterion.type === 'SCALE_0_TO_4' || criterion.type === 'SCALE_1_TO_5') {
                             if (typeof ans.score === 'number') {
                               responseText = <span className="text-ua-navy dark:text-ua-gold font-bold text-sm">{ans.score} / {criterion.type === 'SCALE_0_TO_4' ? '4' : '5'}</span>;
+                            } else if (ans.score === 'NA' && template.allowNotApplicable) {
+                              responseText = <span className="text-ua-navy dark:text-ua-gold font-bold text-sm">N/A</span>;
                             }
                           } else if (criterion.type === 'TEXT_LONG') {
                             if (ans.textVal) {
@@ -1282,9 +1333,9 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   );
 }
 
-function RatingScaleLegend({ level, scaleType }: { level: string; scaleType?: string }) {
+function RatingScaleLegend({ level, scaleType, allowNotApplicable = false }: { level: string; scaleType?: string; allowNotApplicable?: boolean }) {
   const isZeroToFour = (level === 'COLLEGE' || level === 'GRADUATE');
-  const steps = isZeroToFour 
+  const scoreSteps: { val: number | string; label: string }[] = isZeroToFour 
     ? [
         { val: 0, label: 'Not at all true' },
         { val: 1, label: 'Rarely true' },
@@ -1299,6 +1350,7 @@ function RatingScaleLegend({ level, scaleType }: { level: string; scaleType?: st
         { val: 4, label: 'Very Satisfactory / Agree' },
         { val: 5, label: 'Outstanding / Strongly Agree' },
       ];
+  const steps = allowNotApplicable ? [...scoreSteps, { val: 'N/A', label: 'Not Applicable' }] : scoreSteps;
 
   return (
     <Card className="border border-border/85 bg-card">

@@ -3,12 +3,17 @@ import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 
 export interface ScaleInputProps {
-  value?: number | null
-  onChange: (value: number) => void
+  value?: number | 'NA' | null
+  onChange: (value: number | 'NA') => void
   disabled?: boolean
   error?: boolean
   max?: 4 | 5
+  allowNotApplicable?: boolean
 }
+
+type ScaleOption = { value: number | 'NA'; label: string; display: string }
+
+const NA_OPTION: ScaleOption = { value: 'NA', label: "Not Applicable", display: "N/A" }
 
 const SCALE_4_OPTIONS = [
   { value: 0, label: "Poor / Strongly Disagree" },
@@ -32,8 +37,12 @@ export function ScaleInput({
   disabled = false,
   error = false,
   max = 4,
+  allowNotApplicable = false,
 }: ScaleInputProps) {
-  const options = max === 5 ? SCALE_5_OPTIONS : SCALE_4_OPTIONS
+  const baseOptions: ScaleOption[] = (max === 5 ? SCALE_5_OPTIONS : SCALE_4_OPTIONS).map(
+    (opt) => ({ ...opt, display: String(opt.value) })
+  )
+  const options = allowNotApplicable ? [...baseOptions, NA_OPTION] : baseOptions
   const selectedOption = options.find((opt) => opt.value === value)
 
   return (
@@ -59,7 +68,7 @@ export function ScaleInput({
               )}
             >
               {/* Scale Number */}
-              <span className="relative z-10">{option.value}</span>
+              <span className="relative z-10">{option.display}</span>
 
               {/* Selection ring highlighting */}
               {isSelected && (
@@ -84,6 +93,7 @@ export function ScaleInput({
         ) : (
           <span className="text-xs text-muted-foreground italic">
             Select a score from {max === 5 ? "1 to 5" : "0 to 4"}
+            {allowNotApplicable ? " or N/A" : ""}
           </span>
         )}
       </div>
