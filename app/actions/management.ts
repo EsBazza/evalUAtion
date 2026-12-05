@@ -162,7 +162,7 @@ export async function getFacultyProfileData(
   semester?: string,
   subjectId?: string
 ) {
-  const user = await requireProfessorAccess(professorId);
+  const { user } = await requireProfessorAccess(professorId);
   if (user.role === 'FACULTY') {
     const settings = await readSystemSettings();
     if (!settings.isFacultyPageEnabled) throw new AuthorizationError('The faculty results page is currently disabled.');

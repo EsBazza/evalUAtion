@@ -72,3 +72,29 @@ export function scopeDepartmentId(user: CurrentUser, requested?: string | null):
   if (user.role === 'SUB_ADMIN') return user.departmentId ?? undefined;
   return requested || undefined;
 }
+
+export type EvaluationScope = { kind: 'full' } | { kind: 'department'; departmentId: string };
+
+/**
+ * Which of a professor's evaluations the user may see.
+ * A sub admin who does not own the professor's department but has a class
+ * assignment in their own department sees only that department's evaluations.
+ */
+export function evaluationScope(
+  user: CurrentUser,
+  professor: { email: string; departmentId: string },
+  teachesInUserDepartment: boolean
+): EvaluationScope | null {
+  if (user.role === 'ADMIN') return { kind: 'full' };
+  if (user.role === 'SUB_ADMIN') {
+    if (canAccessDepartment(user, professor.departmentId)) return { kind: 'full' };
+    if (teachesInUserDepartment && user.departmentId) return { kind: 'department', departmentId: user.departmentId };
+    return null;
+  }
+  if (user.role === 'FACULTY' && professor.email.toLowerCase() === user.email.toLowerCase()) return { kind: 'full' };
+  return null;
+}
+
+export function scopeEvaluationWhere(scope: EvaluationScope): { departmentId?: string } {
+  return scope.kind === 'department' ? { departmentId: scope.departmentId } : {};
+}

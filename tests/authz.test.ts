@@ -5,6 +5,8 @@ import {
   canAccessDepartment,
   canAccessProfessor,
   scopeDepartmentId,
+  evaluationScope,
+  scopeEvaluationWhere,
   type CurrentUser,
 } from '../lib/authz-rules.ts';
 
@@ -71,4 +73,23 @@ test('irregular requests: a sub admin can review only their own department', () 
   assert.equal(canAccessDepartment(student, 'cit'), false);
   assert.equal(scopeDepartmentId(subCit), 'cit');
   assert.equal(scopeDepartmentId(admin), undefined);
+});
+
+test('own-department teacher keeps full scope even when they teach in other departments', () => {
+  assert.deepEqual(evaluationScope(subCit, citProf, true), { kind: 'full' });
+});
+test('evaluationScope grants department scope from an assignment alone', () => {
+  assert.deepEqual(evaluationScope(subCit, ceaProf, true), { kind: 'department', departmentId: 'cit' });
+});
+test('sub admin cannot see an outside teacher with no class in their department', () => {
+  assert.equal(evaluationScope(subCit, ceaProf, false), null);
+});
+test('admin and the teacher themself get full scope; students nothing', () => {
+  assert.deepEqual(evaluationScope(admin, ceaProf, false), { kind: 'full' });
+  assert.deepEqual(evaluationScope(faculty, citProf, false), { kind: 'full' });
+  assert.equal(evaluationScope(student, citProf, true), null);
+});
+test('scopeEvaluationWhere', () => {
+  assert.deepEqual(scopeEvaluationWhere({ kind: 'full' }), {});
+  assert.deepEqual(scopeEvaluationWhere({ kind: 'department', departmentId: 'n' }), { departmentId: 'n' });
 });
