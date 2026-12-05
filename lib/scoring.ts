@@ -19,6 +19,25 @@ async function resolveTerm(academicYear?: string, semester?: string) {
   return { termYear: settings.academicYear, termSem: settings.semester };
 }
 
+/**
+ * True when a professor's subject, in the term, has any evaluation from a section outside
+ * `departmentId`. A per-subject AI summary mixes every section's comments, so it is not
+ * safe to show a department-scoped viewer in that case.
+ */
+export async function subjectHasEvaluationsOutsideDepartment(
+  professorId: string,
+  academicYear: string | undefined,
+  semester: string | undefined,
+  subjectId: string,
+  departmentId: string
+): Promise<boolean> {
+  const { termYear, termSem } = await resolveTerm(academicYear, semester);
+  const count = await prisma.evaluation.count({
+    where: { professorId, academicYear: termYear, semester: termSem, subjectId, departmentId: { not: departmentId } },
+  });
+  return count > 0;
+}
+
 /** Normalized scale score (0 to 100) across all scale answers for the term. */
 export async function calculateScaleScore(professorId: string, academicYear: string, semester: string): Promise<number | null> {
   const answers = await prisma.answer.findMany({

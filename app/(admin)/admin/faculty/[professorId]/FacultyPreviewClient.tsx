@@ -136,7 +136,8 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
   const commentsList = comments || [];
   // Visiting faculty: only the viewer's department's evaluations, no whole-term composite or history
   const isScoped = data.scope === 'department';
-  const showSummary = !isScoped || selectedSubjectId !== 'all';
+  const summaryBlocked = isScoped && !!data.aiSummaryBlocked;
+  const showSummary = (!isScoped || selectedSubjectId !== 'all') && !summaryBlocked;
 
   return (
     <div className="space-y-6">
@@ -439,6 +440,14 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
       </Card>
 
       {/* 5. AI Evaluation Sentiment Analysis (per subject only for visiting faculty) */}
+      {summaryBlocked && (
+        <Card className="border-border/60">
+          <CardContent className="p-6 flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+            <BrainCircuit className="size-4 shrink-0" />
+            <span>AI summary unavailable: this subject also has evaluations from other departments.</span>
+          </CardContent>
+        </Card>
+      )}
       {showSummary && (
       <Card className="relative overflow-hidden border-border/60">
         <div className="absolute top-0 left-0 w-1.5 h-full bg-ua-navy dark:bg-ua-gold" />

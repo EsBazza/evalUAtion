@@ -6,7 +6,7 @@ import { writeAuditLog } from '@/lib/audit';
 import { requireAdmin, requireProfessorAccess, AuthorizationError, scopeEvaluationWhere } from '@/lib/authz';
 import { clusterAxes } from '@/lib/cluster-axes';
 import { readSystemSettings, newSectionCode } from '@/lib/settings';
-import { getOrComputeScoreCache } from '@/lib/scoring';
+import { getOrComputeScoreCache, subjectHasEvaluationsOutsideDepartment } from '@/lib/scoring';
 
 
 export async function getDepartmentDetails(departmentId: string) {
@@ -376,8 +376,12 @@ export async function getFacultyProfileData(
 
   // 5. Fetch AI Narrative Summary
   // The "all subjects" summary covers every department's evaluations, so a scoped viewer never gets it
+  // A per-subject summary mixes every section's evaluations, so it is withheld too when the
+  // subject also has evaluations from another department's sections
   const summarySubjectId = effectiveSubjectId;
-  const aiSummary = scoped && summarySubjectId === 'all' ? null : await prisma.aiSummary.findUnique({
+  const aiSummaryBlocked = scoped && summarySubjectId !== 'all'
+    && await subjectHasEvaluationsOutsideDepartment(professorId, termYear, termSem, summarySubjectId, scope.departmentId);
+  const aiSummary = (scoped && summarySubjectId === 'all') || aiSummaryBlocked ? null : await prisma.aiSummary.findUnique({
     where: {
       professorId_academicYear_semester_subjectId: {
         professorId,
@@ -433,6 +437,7 @@ export async function getFacultyProfileData(
     clusterScores,
     sectionScores,
     historicalScores,
+    aiSummaryBlocked,
     aiSummary: aiSummary ? {
       summaryText: aiSummary.summaryText,
       ratingScore: aiSummary.ratingScore,
