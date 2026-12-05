@@ -522,7 +522,7 @@ function AdminDashboardContent() {
         const rows = dataToExport.map(r => [
           r.name || 'Not Set',
           r.email || '',
-          r.department || 'N/A',
+          r.visiting ? `${r.department || 'N/A'} (Visiting)` : (r.department || 'N/A'),
           r.sections || 'None',
           // Excel keeps the score numeric so it can be sorted and averaged
           r.averageScore !== null ? (format === 'xlsx' ? Number(r.averageScore) : `${r.averageScore}%`) : 'N/A'
@@ -628,8 +628,9 @@ function AdminDashboardContent() {
       (r.name || '').toLowerCase().includes(searchVal) ||
       (r.email || '').toLowerCase().includes(searchVal);
 
-    // 2. Department filter (by selected departments)
-    const deptMatch = selectedRatingsDepts.length === 0 || selectedRatingsDepts.includes(r.department);
+    // 2. Department filter (by selected departments). Visiting faculty are listed because they
+    // teach in the sub admin's own department, so they pass that department's filter.
+    const deptMatch = selectedRatingsDepts.length === 0 || r.visiting || selectedRatingsDepts.includes(r.department);
 
     // 3. Subject/Course filter
     const subjectMatch = selectedRatingsSubjects.length === 0 || (r.teachingAssignments && r.teachingAssignments.some((ta: any) => selectedRatingsSubjects.includes(ta.subjectName)));
@@ -690,10 +691,11 @@ function AdminDashboardContent() {
           {activeView === 'rankings' && (() => {
             const isSubAdmin = currentUser?.role === 'SUB_ADMIN';
             const subAdminDeptName = currentUser?.department?.name;
-            // Rankings are already filtered server-side for SUB_ADMIN, but filter on the client side as well for safety
-            const effectiveRankings = isSubAdmin && subAdminDeptName
-              ? sortedRankings.filter(r => r.department === subAdminDeptName)
-              : sortedRankings;
+            // Stat cards and charts describe the department's own faculty only: visiting faculty
+            // (other departments' teachers with classes here) are listed in the ledger but left out.
+            const effectiveRankings = sortedRankings.filter(r =>
+              !r.visiting && (!isSubAdmin || !subAdminDeptName || r.department === subAdminDeptName)
+            );
 
             const uniqueDepts = Array.from(
               new Set(effectiveRankings.map(r => r.level === 'COLLEGE' ? 'College' : r.department))
@@ -1085,7 +1087,17 @@ function AdminDashboardContent() {
                                 </Link>
                               </td>
                               <td className="p-4 text-sm text-muted-foreground font-medium">{rank.email}</td>
-                              <td className="p-4 text-sm text-muted-foreground font-medium">{rank.department}</td>
+                              <td className="p-4 text-sm text-muted-foreground font-medium">
+                                {rank.department}
+                                {rank.visiting && (
+                                  <span
+                                    title="Teaches in your department. Score is from your department's evaluations only."
+                                    className="ml-2 inline-block px-2 py-0.5 rounded-full bg-ua-gold/20 text-ua-navy dark:text-ua-gold text-[10px] font-bold uppercase tracking-wider align-middle"
+                                  >
+                                    Visiting
+                                  </span>
+                                )}
+                              </td>
                               <td className="p-4 text-sm text-muted-foreground/80 max-w-xs truncate">{rank.sections || "None"}</td>
                               <td className="p-4 text-sm text-center">
                                 {rank.averageScore !== null ? (

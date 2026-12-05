@@ -5,6 +5,7 @@ import { EducationLevel } from '@prisma/client';
 import { writeAuditLog } from '@/lib/audit';
 import { requireAdmin, requireProfessorAccess, AuthorizationError, scopeEvaluationWhere } from '@/lib/authz';
 import { clusterAxes } from '@/lib/cluster-axes';
+import { normalizeScore } from '@/lib/score-normalize';
 import { readSystemSettings, newSectionCode } from '@/lib/settings';
 import { getOrComputeScoreCache, subjectHasEvaluationsOutsideDepartment } from '@/lib/scoring';
 
@@ -268,14 +269,8 @@ export async function getFacultyProfileData(
       }
       if (ans.score === null || ans.score === undefined) return;
 
-      let normalized = 0;
-      if (type === 'SCALE_0_TO_4') {
-        normalized = ans.score * 25;
-      } else if (type === 'SCALE_1_TO_5') {
-        normalized = (ans.score - 1) * 25;
-      } else {
-        return; // Skip non-scale answers for mathematical scoring
-      }
+      const normalized = normalizeScore(type, ans.score);
+      if (normalized === null) return; // Skip non-scale answers for mathematical scoring
 
       totalScaleScore += normalized;
       scaleCount++;

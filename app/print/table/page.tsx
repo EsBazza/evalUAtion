@@ -53,7 +53,7 @@ export default async function PrintTablePage({ searchParams }: PageProps) {
       const searchMatch = !searchVal || 
         (r.name || '').toLowerCase().includes(searchVal) ||
         (r.email || '').toLowerCase().includes(searchVal);
-      const deptMatch = deptsArr.length === 0 || deptsArr.includes(r.department);
+      const deptMatch = deptsArr.length === 0 || r.visiting || deptsArr.includes(r.department);
       const subjectMatch = subjectsArr.length === 0 || (r.teachingAssignments && r.teachingAssignments.some((ta: any) => subjectsArr.includes(ta.subjectName)));
       const sectionMatch = sectionsArr.length === 0 || (r.teachingAssignments && r.teachingAssignments.some((ta: any) => sectionsArr.includes(ta.sectionName)));
       return searchMatch && deptMatch && subjectMatch && sectionMatch;
@@ -62,7 +62,7 @@ export default async function PrintTablePage({ searchParams }: PageProps) {
     rows = filteredRankings.map(r => [
       r.name || 'Not Set',
       r.email || '',
-      r.department || 'N/A',
+      r.visiting ? `${r.department || 'N/A'} (Visiting)` : (r.department || 'N/A'),
       r.sections || 'None',
       r.averageScore !== null ? `${r.averageScore.toFixed(1)}%` : 'N/A'
     ]);

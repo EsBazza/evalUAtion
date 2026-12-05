@@ -3,15 +3,10 @@ import { readSystemSettings } from '@/lib/settings';
 import { writeAuditLog } from '@/lib/audit';
 import { describeAiError, generateAi } from '@/lib/ai';
 import { parseJsonObject } from '@/lib/ai-fallback';
+import { normalizeScore } from '@/lib/score-normalize';
 
 // Server-only scoring helpers. These are NOT server actions: callers must do
 // their own authorization checks before using them.
-
-function normalize(type: string, score: number): number | null {
-  if (type === 'SCALE_0_TO_4') return score * 25; // 0-4 mapped to 0-100
-  if (type === 'SCALE_1_TO_5') return (score - 1) * 25; // 1-5 mapped to 0-100
-  return null;
-}
 
 async function resolveTerm(academicYear?: string, semester?: string) {
   if (academicYear && semester) return { termYear: academicYear, termSem: semester };
@@ -52,7 +47,7 @@ export async function calculateScaleScore(professorId: string, academicYear: str
   let count = 0;
   for (const ans of answers) {
     if (ans.score === null || ans.score === undefined) continue;
-    const n = normalize(ans.criterion.type, ans.score);
+    const n = normalizeScore(ans.criterion.type, ans.score);
     if (n === null) continue;
     total += n;
     count++;
@@ -92,7 +87,7 @@ export async function computeFacultySummary(professorId: string, academicYear?: 
   for (const evaluation of evaluations) {
     for (const ans of evaluation.answers) {
       if (ans.score === null || ans.score === undefined) continue;
-      const n = normalize(ans.criterion.type, ans.score);
+      const n = normalizeScore(ans.criterion.type, ans.score);
       if (n === null) continue;
       const val = clusterMap.get(ans.criterion.cluster.title) || { total: 0, count: 0 };
       val.total += n;

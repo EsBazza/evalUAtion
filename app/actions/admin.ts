@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { getCurrentUser, requireAdmin, requireProfessorAccess, requireStaff, scopeDepartmentId, scopeEvaluationWhere } from '@/lib/authz';
 import { readSystemSettings } from '@/lib/settings';
 import { getOrComputeScoreCache } from '@/lib/scoring';
+import { normalizeScore } from '@/lib/score-normalize';
 
 /** The signed-in admin/sub admin for the admin console (safe fields only, no password hash). */
 export async function getAdminSessionUser() {
@@ -86,10 +87,24 @@ export async function getFacultyRankings(academicYear?: string, semester?: strin
     termSem = settings.semester;
   }
 
-  // Fetch professors (optionally filtered by department) and score caches in one shot
+  // A sub admin also sees "visiting" faculty: teachers from other departments with class
+  // assignments in the sub admin's sections (e.g. NSTP facilitators). Admins are unchanged.
+  const visitingDeptId = user.role === 'SUB_ADMIN' ? departmentId : undefined;
+  const professorWhere: Prisma.ProfessorWhereInput | undefined = visitingDeptId
+    ? {
+        OR: [
+          { departmentId: visitingDeptId },
+          { teachingAssignments: { some: { section: { departmentId: visitingDeptId } } } },
+        ],
+      }
+    : departmentId
+      ? { departmentId }
+      : undefined;
+
+  // Fetch professors and score caches in one shot
   const [professors, scoreCaches] = await Promise.all([
     prisma.professor.findMany({
-      where: departmentId ? { departmentId } : undefined,
+      where: professorWhere,
       include: {
         department: true,
         sections: true,
@@ -112,22 +127,71 @@ export async function getFacultyRankings(academicYear?: string, semester?: strin
   // Build a quick lookup map: professorId -> cache
   const cacheMap = new Map(scoreCaches.map(c => [c.professorId, c]));
 
-  const rankings = professors.map(prof => ({
-    id: prof.id,
-    name: prof.name,
-    email: prof.email,
-    department: prof.department.name,
-    level: prof.department.level,
-    sections: prof.sections.map(s => s.name).join(', '),
-    averageScore: cacheMap.get(prof.id)?.compositeScore ?? null,
-    teachingAssignments: prof.teachingAssignments.map(ta => ({
-      subjectId: ta.subjectId,
-      subjectName: ta.subject.name,
-      subjectCode: ta.subject.code,
-      sectionId: ta.sectionId,
-      sectionName: ta.section.name,
-    }))
-  }));
+  // Visiting faculty are never shown their whole-term composite: their score is the scale
+  // score from this department's evaluations only, computed in one query for all of them.
+  const isVisiting = (prof: { departmentId: string }) =>
+    visitingDeptId !== undefined && prof.departmentId !== visitingDeptId;
+  const visitingIds = professors.filter(isVisiting).map(p => p.id);
+  const visitingScores = new Map<string, number>();
+  if (visitingDeptId && visitingIds.length > 0) {
+    const answers = await prisma.answer.findMany({
+      where: {
+        evaluation: {
+          departmentId: visitingDeptId,
+          academicYear: termYear,
+          semester: termSem,
+          professorId: { in: visitingIds },
+        },
+        criterion: { type: { in: ['SCALE_1_TO_5', 'SCALE_0_TO_4'] } },
+      },
+      select: {
+        score: true,
+        criterion: { select: { type: true } },
+        evaluation: { select: { professorId: true } },
+      },
+    });
+    const totals = new Map<string, { total: number; count: number }>();
+    for (const ans of answers) {
+      if (ans.score === null || ans.score === undefined) continue; // N/A and unanswered
+      const n = normalizeScore(ans.criterion.type, ans.score);
+      if (n === null) continue;
+      const t = totals.get(ans.evaluation.professorId) ?? { total: 0, count: 0 };
+      t.total += n;
+      t.count++;
+      totals.set(ans.evaluation.professorId, t);
+    }
+    for (const [profId, t] of totals) {
+      visitingScores.set(profId, Number((t.total / t.count).toFixed(2)));
+    }
+  }
+
+  const rankings = professors.map(prof => {
+    const visiting = isVisiting(prof);
+    // Visiting rows only reveal sections and assignments in the viewer's department
+    const sections = visiting ? prof.sections.filter(s => s.departmentId === visitingDeptId) : prof.sections;
+    const assignments = visiting
+      ? prof.teachingAssignments.filter(ta => ta.section.departmentId === visitingDeptId)
+      : prof.teachingAssignments;
+    return {
+      id: prof.id,
+      name: prof.name,
+      email: prof.email,
+      department: prof.department.name,
+      level: prof.department.level,
+      visiting,
+      sections: sections.map(s => s.name).join(', '),
+      averageScore: visiting
+        ? visitingScores.get(prof.id) ?? null
+        : cacheMap.get(prof.id)?.compositeScore ?? null,
+      teachingAssignments: assignments.map(ta => ({
+        subjectId: ta.subjectId,
+        subjectName: ta.subject.name,
+        subjectCode: ta.subject.code,
+        sectionId: ta.sectionId,
+        sectionName: ta.section.name,
+      }))
+    };
+  });
 
   return rankings;
 }
