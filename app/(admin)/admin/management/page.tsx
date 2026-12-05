@@ -5,6 +5,7 @@ import { getDepartments, createDepartment } from '@/app/actions/admin';
 import { EducationLevel } from '@prisma/client';
 import { 
   getDepartmentDetails, 
+  getDepartmentAssignables,
   createSection, 
   createProfessor, 
   updateProfessor,
@@ -26,6 +27,141 @@ import { Button } from '@/components/ui-ua/button';
 import { toast } from '@/components/ui-ua/toast';
 import { Modal } from '@/components/ui-ua/modal';
 import { cn } from '@/lib/utils';
+
+// A teaching assignment being edited in a faculty modal, with the names to show for it
+type AssignmentDraft = {
+  sectionId: string;
+  subjectId: string;
+  sectionName: string;
+  subjectName: string;
+  subjectCode: string;
+};
+
+type Assignables = Awaited<ReturnType<typeof getDepartmentAssignables>>;
+
+const toAssignmentInput = (drafts: AssignmentDraft[]) =>
+  drafts.map(({ sectionId, subjectId }) => ({ sectionId, subjectId }));
+
+// Picks a section and a subject from one department (default: the department being viewed), so a
+// faculty member can also be given an assignment in another department, e.g. an NSTP section
+function TeachingAssignmentPicker({
+  departments,
+  defaultDepartmentId,
+  existing,
+  onAdd,
+  onCancel,
+}: {
+  departments: { id: string; name: string; level: string }[];
+  defaultDepartmentId: string;
+  existing: AssignmentDraft[];
+  onAdd: (draft: AssignmentDraft) => void;
+  onCancel: () => void;
+}) {
+  const [departmentId, setDepartmentId] = useState(defaultDepartmentId);
+  const [assignables, setAssignables] = useState<Assignables | null>(null);
+  const [sectionId, setSectionId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    getDepartmentAssignables(departmentId)
+      .then((result) => { if (!cancelled) setAssignables(result); })
+      .catch(() => { if (!cancelled) toast.error("Failed to load that department's sections and subjects"); });
+    return () => { cancelled = true; };
+  }, [departmentId]);
+
+  const sortedDepartments = [...departments].sort((a, b) => a.name.localeCompare(b.name));
+  const selectClass = "w-full h-9 px-2 border border-border rounded-lg text-xs bg-card text-foreground focus:ring-1 focus:ring-ua-gold/30 outline-none font-semibold";
+  const labelClass = "block text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1";
+
+  const handleConfirm = () => {
+    const section = assignables?.sections.find(s => s.id === sectionId);
+    const subject = assignables?.subjects.find(s => s.id === subjectId);
+    if (!section || !subject) return;
+    if (existing.some(a => a.sectionId === section.id && a.subjectId === subject.id)) {
+      toast.error("This section and subject association is already added.");
+      return;
+    }
+    onAdd({
+      sectionId: section.id,
+      subjectId: subject.id,
+      sectionName: section.name,
+      subjectName: subject.name,
+      subjectCode: subject.code,
+    });
+  };
+
+  return (
+    <div className="p-3 bg-muted/20 border border-border rounded-lg space-y-3">
+      <div>
+        <label className={labelClass}>Department</label>
+        <select
+          value={departmentId}
+          onChange={(e) => {
+            setDepartmentId(e.target.value);
+            setAssignables(null);
+            setSectionId('');
+            setSubjectId('');
+          }}
+          className={selectClass}
+        >
+          {sortedDepartments.map((d) => (
+            <option key={d.id} value={d.id}>{d.name}</option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className={labelClass}>1. Select Year &amp; Section</label>
+        <select
+          value={sectionId}
+          onChange={(e) => {
+            setSectionId(e.target.value);
+            setSubjectId('');
+          }}
+          disabled={!assignables}
+          className={selectClass}
+        >
+          <option value="">{assignables ? '-- Choose Section --' : 'Loading...'}</option>
+          {assignables?.sections.map((sec) => (
+            <option key={sec.id} value={sec.id}>{sec.name}</option>
+          ))}
+        </select>
+      </div>
+
+      {sectionId && (
+        <div>
+          <label className={labelClass}>2. Associate Subject/Course</label>
+          <select
+            value={subjectId}
+            onChange={(e) => setSubjectId(e.target.value)}
+            className={selectClass}
+          >
+            <option value="">-- Choose Subject --</option>
+            {assignables?.subjects.map((sub) => (
+              <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="flex gap-2 justify-end pt-1">
+        <Button type="button" onClick={onCancel} uaVariant="ghost" className="h-8 text-xs">
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          disabled={!sectionId || !subjectId}
+          onClick={handleConfirm}
+          uaVariant="primary"
+          className="h-8 text-xs font-bold"
+        >
+          Confirm
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export default function FacultyDepartmentManagement() {
   const [departments, setDepartments] = useState<any[]>([]);
@@ -52,18 +188,14 @@ export default function FacultyDepartmentManagement() {
   
   const [newFacultyName, setNewFacultyName] = useState('');
   const [newFacultyEmail, setNewFacultyEmail] = useState('');
-  const [newTeachingAssignments, setNewTeachingAssignments] = useState<{ sectionId: string; subjectId: string }[]>([]);
+  const [newTeachingAssignments, setNewTeachingAssignments] = useState<AssignmentDraft[]>([]);
   const [isAddingNewMapping, setIsAddingNewMapping] = useState(false);
-  const [newTempSectionId, setNewTempSectionId] = useState('');
-  const [newTempSubjectId, setNewTempSubjectId] = useState('');
 
   const [editingFaculty, setEditingFaculty] = useState<any | null>(null);
   const [editFacultyName, setEditFacultyName] = useState('');
   const [editFacultyEmail, setEditFacultyEmail] = useState('');
-  const [editTeachingAssignments, setEditTeachingAssignments] = useState<{ sectionId: string; subjectId: string }[]>([]);
+  const [editTeachingAssignments, setEditTeachingAssignments] = useState<AssignmentDraft[]>([]);
   const [isAddingEditMapping, setIsAddingEditMapping] = useState(false);
-  const [editTempSectionId, setEditTempSectionId] = useState('');
-  const [editTempSubjectId, setEditTempSubjectId] = useState('');
 
   const [editingSection, setEditingSection] = useState<any | null>(null);
   const [editSectionName, setEditSectionName] = useState('');
@@ -275,13 +407,11 @@ export default function FacultyDepartmentManagement() {
     e.preventDefault();
     if (!selectedDeptId || !newFacultyName.trim() || !newFacultyEmail.trim()) return;
     try {
-      await createProfessor(newFacultyName, newFacultyEmail, selectedDeptId, newTeachingAssignments);
+      await createProfessor(newFacultyName, newFacultyEmail, selectedDeptId, toAssignmentInput(newTeachingAssignments));
       setNewFacultyName('');
       setNewFacultyEmail('');
       setNewTeachingAssignments([]);
       setIsAddingNewMapping(false);
-      setNewTempSectionId('');
-      setNewTempSubjectId('');
       setIsFacultyModalOpen(false);
       toast.success("Faculty created successfully!");
       loadDeptDetails(selectedDeptId);
@@ -295,14 +425,16 @@ export default function FacultyDepartmentManagement() {
     setEditFacultyName(prof.name);
     setEditFacultyEmail(prof.email);
     setEditTeachingAssignments(
+      // Names come from each assignment's own section/subject, which may belong to another department
       prof.teachingAssignments?.map((a: any) => ({
         sectionId: a.sectionId,
         subjectId: a.subjectId,
+        sectionName: a.section?.name ?? '',
+        subjectName: a.subject?.name ?? '',
+        subjectCode: a.subject?.code ?? '',
       })) || []
     );
     setIsAddingEditMapping(false);
-    setEditTempSectionId('');
-    setEditTempSubjectId('');
     setIsEditFacultyModalOpen(true);
   };
 
@@ -314,7 +446,7 @@ export default function FacultyDepartmentManagement() {
         editingFaculty.id,
         editFacultyName,
         editFacultyEmail,
-        editTeachingAssignments
+        toAssignmentInput(editTeachingAssignments)
       );
       setEditingFaculty(null);
       setIsEditFacultyModalOpen(false);
@@ -1044,9 +1176,9 @@ export default function FacultyDepartmentManagement() {
                   <p className="text-xs text-muted-foreground italic p-2">No sections or subjects assigned yet.</p>
                 ) : (
                   newTeachingAssignments.map((assignment, index) => {
-                    const sectionName = deptDetails.sections.find((s: any) => s.id === assignment.sectionId)?.name || 'Unknown Section';
-                    const subjectName = deptDetails.subjects.find((s: any) => s.id === assignment.subjectId)?.name || 'Unknown Subject';
-                    const subjectCode = deptDetails.subjects.find((s: any) => s.id === assignment.subjectId)?.code || '';
+                    const sectionName = assignment.sectionName || 'Unknown Section';
+                    const subjectName = assignment.subjectName || 'Unknown Subject';
+                    const subjectCode = assignment.subjectCode;
                     return (
                       <div key={index} className="flex justify-between items-center bg-card border border-border p-2 rounded shadow-sm text-xs">
                         <span className="font-semibold text-foreground">
@@ -1072,11 +1204,7 @@ export default function FacultyDepartmentManagement() {
               {!isAddingNewMapping ? (
                 <Button
                   type="button"
-                  onClick={() => {
-                    setIsAddingNewMapping(true);
-                    setNewTempSectionId('');
-                    setNewTempSubjectId('');
-                  }}
+                  onClick={() => setIsAddingNewMapping(true)}
                   uaVariant="outline"
                   className="w-full text-xs h-9 border-dashed"
                 >
@@ -1084,75 +1212,16 @@ export default function FacultyDepartmentManagement() {
                   Add Teaching Assignment
                 </Button>
               ) : (
-                <div className="p-3 bg-muted/20 border border-border rounded-lg space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">1. Select Year & Section</label>
-                    <select
-                      value={newTempSectionId}
-                      onChange={(e) => {
-                        setNewTempSectionId(e.target.value);
-                        setNewTempSubjectId('');
-                      }}
-                      className="w-full h-9 px-2 border border-border rounded-lg text-xs bg-card text-foreground focus:ring-1 focus:ring-ua-gold/30 outline-none font-semibold"
-                    >
-                      <option value="">-- Choose Section --</option>
-                      {deptDetails.sections.map((sec: any) => (
-                        <option key={sec.id} value={sec.id}>{sec.name}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {newTempSectionId && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">2. Associate Subject/Course</label>
-                      <select
-                        value={newTempSubjectId}
-                        onChange={(e) => setNewTempSubjectId(e.target.value)}
-                        className="w-full h-9 px-2 border border-border rounded-lg text-xs bg-card text-foreground focus:ring-1 focus:ring-ua-gold/30 outline-none font-semibold"
-                      >
-                        <option value="">-- Choose Subject --</option>
-                        {deptDetails.subjects.map((sub: any) => (
-                          <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="flex gap-2 justify-end pt-1">
-                    <Button
-                      type="button"
-                      onClick={() => setIsAddingNewMapping(false)}
-                      uaVariant="ghost"
-                      className="h-8 text-xs"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={!newTempSectionId || !newTempSubjectId}
-                      onClick={() => {
-                        const exists = newTeachingAssignments.some(
-                          a => a.sectionId === newTempSectionId && a.subjectId === newTempSubjectId
-                        );
-                        if (exists) {
-                          toast.error("This section and subject association is already added.");
-                        } else {
-                          setNewTeachingAssignments(prev => [
-                            ...prev,
-                            { sectionId: newTempSectionId, subjectId: newTempSubjectId }
-                          ]);
-                          setIsAddingNewMapping(false);
-                          setNewTempSectionId('');
-                          setNewTempSubjectId('');
-                        }
-                      }}
-                      uaVariant="primary"
-                      className="h-8 text-xs font-bold"
-                    >
-                      Confirm
-                    </Button>
-                  </div>
-                </div>
+                <TeachingAssignmentPicker
+                  departments={departments}
+                  defaultDepartmentId={deptDetails.id}
+                  existing={newTeachingAssignments}
+                  onAdd={(draft) => {
+                    setNewTeachingAssignments(prev => [...prev, draft]);
+                    setIsAddingNewMapping(false);
+                  }}
+                  onCancel={() => setIsAddingNewMapping(false)}
+                />
               )}
             </div>
           </form>
@@ -1205,9 +1274,9 @@ export default function FacultyDepartmentManagement() {
                   <p className="text-xs text-muted-foreground italic p-2">No sections or subjects assigned yet.</p>
                 ) : (
                   editTeachingAssignments.map((assignment, index) => {
-                    const sectionName = deptDetails.sections.find((s: any) => s.id === assignment.sectionId)?.name || 'Unknown Section';
-                    const subjectName = deptDetails.subjects.find((s: any) => s.id === assignment.subjectId)?.name || 'Unknown Subject';
-                    const subjectCode = deptDetails.subjects.find((s: any) => s.id === assignment.subjectId)?.code || '';
+                    const sectionName = assignment.sectionName || 'Unknown Section';
+                    const subjectName = assignment.subjectName || 'Unknown Subject';
+                    const subjectCode = assignment.subjectCode;
                     return (
                       <div key={index} className="flex justify-between items-center bg-card border border-border p-2 rounded shadow-sm text-xs">
                         <span className="font-semibold text-foreground">
@@ -1233,11 +1302,7 @@ export default function FacultyDepartmentManagement() {
               {!isAddingEditMapping ? (
                 <Button
                   type="button"
-                  onClick={() => {
-                    setIsAddingEditMapping(true);
-                    setEditTempSectionId('');
-                    setEditTempSubjectId('');
-                  }}
+                  onClick={() => setIsAddingEditMapping(true)}
                   uaVariant="outline"
                   className="w-full text-xs h-9 border-dashed"
                 >
@@ -1245,75 +1310,16 @@ export default function FacultyDepartmentManagement() {
                   Add Teaching Assignment
                 </Button>
               ) : (
-                <div className="p-3 bg-muted/20 border border-border rounded-lg space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">1. Select Year & Section</label>
-                    <select
-                      value={editTempSectionId}
-                      onChange={(e) => {
-                        setEditTempSectionId(e.target.value);
-                        setEditTempSubjectId('');
-                      }}
-                      className="w-full h-9 px-2 border border-border rounded-lg text-xs bg-card text-foreground focus:ring-1 focus:ring-ua-gold/30 outline-none font-semibold"
-                    >
-                      <option value="">-- Choose Section --</option>
-                      {deptDetails.sections.map((sec: any) => (
-                        <option key={sec.id} value={sec.id}>{sec.name}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {editTempSectionId && (
-                    <div>
-                      <label className="block text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1">2. Associate Subject/Course</label>
-                      <select
-                        value={editTempSubjectId}
-                        onChange={(e) => setEditTempSubjectId(e.target.value)}
-                        className="w-full h-9 px-2 border border-border rounded-lg text-xs bg-card text-foreground focus:ring-1 focus:ring-ua-gold/30 outline-none font-semibold"
-                      >
-                        <option value="">-- Choose Subject --</option>
-                        {deptDetails.subjects.map((sub: any) => (
-                          <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="flex gap-2 justify-end pt-1">
-                    <Button
-                      type="button"
-                      onClick={() => setIsAddingEditMapping(false)}
-                      uaVariant="ghost"
-                      className="h-8 text-xs"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={!editTempSectionId || !editTempSubjectId}
-                      onClick={() => {
-                        const exists = editTeachingAssignments.some(
-                          a => a.sectionId === editTempSectionId && a.subjectId === editTempSubjectId
-                        );
-                        if (exists) {
-                          toast.error("This section and subject association is already added.");
-                        } else {
-                          setEditTeachingAssignments(prev => [
-                            ...prev,
-                            { sectionId: editTempSectionId, subjectId: editTempSubjectId }
-                          ]);
-                          setIsAddingEditMapping(false);
-                          setEditTempSectionId('');
-                          setEditTempSubjectId('');
-                        }
-                      }}
-                      uaVariant="primary"
-                      className="h-8 text-xs font-bold"
-                    >
-                      Confirm
-                    </Button>
-                  </div>
-                </div>
+                <TeachingAssignmentPicker
+                  departments={departments}
+                  defaultDepartmentId={deptDetails.id}
+                  existing={editTeachingAssignments}
+                  onAdd={(draft) => {
+                    setEditTeachingAssignments(prev => [...prev, draft]);
+                    setIsAddingEditMapping(false);
+                  }}
+                  onCancel={() => setIsAddingEditMapping(false)}
+                />
               )}
             </div>
           </form>

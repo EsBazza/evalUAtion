@@ -37,6 +37,20 @@ export async function getDepartmentDetails(departmentId: string) {
   });
 }
 
+// Sections and subjects of one department, for giving a faculty member a teaching assignment
+// there (e.g. a home-department facilitator teaching an NSTP section)
+export async function getDepartmentAssignables(departmentId: string): Promise<{
+  sections: { id: string; name: string }[];
+  subjects: { id: string; name: string; code: string }[];
+}> {
+  await requireAdmin();
+  const [sections, subjects] = await Promise.all([
+    prisma.section.findMany({ where: { departmentId }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+    prisma.subject.findMany({ where: { departmentId }, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } }),
+  ]);
+  return { sections, subjects };
+}
+
 export async function createSection(name: string, departmentId: string) {
   await requireAdmin();
   name = name.trim();
