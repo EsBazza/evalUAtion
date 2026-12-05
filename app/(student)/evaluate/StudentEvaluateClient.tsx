@@ -130,9 +130,14 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   const [departments, setDepartments] = useState<any[]>([]);
   const [sections, setSections] = useState<any[]>([]);
   const [professors, setProfessors] = useState<any[]>([]);
-  const [template, setTemplate] = useState<any>(null);
-  // 'idle': no section+subject picked; 'loading': lookup in flight; 'ready': form found; 'missing': lookup returned null
-  const [templateStatus, setTemplateStatus] = useState<'idle' | 'loading' | 'ready' | 'missing'>('idle');
+  // The form looked up for one `sectionId:subjectId` key. Only used when the key matches the current selection
+  // (see `template` below), so a previous facilitator's form never renders under the next one.
+  // status 'idle': no section+subject picked; 'loading': lookup in flight; 'ready': form found; 'missing': lookup returned null
+  const [fetchedTemplate, setFetchedTemplate] = useState<{
+    key: string;
+    template: any;
+    status: 'idle' | 'loading' | 'ready' | 'missing';
+  }>({ key: '', template: null, status: 'idle' });
   const [completedProfs, setCompletedProfs] = useState<string[]>([]);
   
   // Wizard states
@@ -436,32 +441,36 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
   // Each facilitator+subject can have its own form: resolve it whenever the section or subject changes.
   // This also replaces any template from older saved progress, so a stored copy is never used as-is.
   const selectedSubjectId: string | undefined = selectedSubject?.id;
+  const templateKey = selectedSectionId && selectedSubjectId ? `${selectedSectionId}:${selectedSubjectId}` : '';
   useEffect(() => {
     if (!isRestored) return;
-    setTemplate(null);
     if (!selectedSectionId || !selectedSubjectId) {
-      setTemplateStatus('idle');
+      setFetchedTemplate({ key: '', template: null, status: 'idle' });
       return;
     }
+    const key = `${selectedSectionId}:${selectedSubjectId}`;
     let cancelled = false;
-    setTemplateStatus('loading');
+    setFetchedTemplate({ key, template: null, status: 'loading' });
     getEvaluationTemplateFor(selectedSectionId, selectedSubjectId)
       .then(t => {
         if (cancelled) return;
-        setTemplate(t);
-        setTemplateStatus(t ? 'ready' : 'missing');
+        setFetchedTemplate({ key, template: t, status: t ? 'ready' : 'missing' });
         // Saved progress may point past the end of a form that has since changed
         if (t) setCurrentClusterIndex(i => (i < t.clusters.length ? i : 0));
       })
       .catch(() => {
         if (cancelled) return;
-        setTemplate(null);
-        setTemplateStatus('missing');
+        setFetchedTemplate({ key, template: null, status: 'missing' });
       });
     return () => {
       cancelled = true;
     };
   }, [selectedSectionId, selectedSubjectId, isRestored]);
+
+  // Usable only when fetched for the current section+subject; otherwise the new form is still loading
+  const templateIsCurrent = !!templateKey && fetchedTemplate.key === templateKey;
+  const template = templateIsCurrent ? fetchedTemplate.template : null;
+  const templateStatus = !templateKey ? 'idle' : templateIsCurrent ? fetchedTemplate.status : 'loading';
 
   const isClusterAnswered = (cluster: any) => {
     if (!cluster) return true;
@@ -486,7 +495,11 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     if (!selectedProf || !template) return;
     setIsSubmitting(true);
     
-    const formattedAnswers = Object.entries(answers).map(([critId, val]: any) =>
+    // Only send answers to this form's questions (fields from another form may linger in the form state)
+    const formCriterionIds = new Set<string>(
+      template.clusters.flatMap((c: { criteria: { id: string }[] }) => c.criteria.map(crit => crit.id))
+    );
+    const formattedAnswers = Object.entries(answers).filter(([critId]) => formCriterionIds.has(critId)).map(([critId, val]: any) =>
       val.score === 'NA'
         ? { criterionId: critId, notApplicable: true }
         : {
@@ -651,7 +664,6 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
                 setSectionCode('');
                 setValue('sectionId', '');
                 setValue('departmentId', '');
-                setTemplate(null);
                 setProfessors([]);
                 setCompletedProfs([]);
               }}
