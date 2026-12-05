@@ -13,6 +13,7 @@ export const submissionSchema = z.object({
       z.object({
         criterionId: z.string().min(1).max(64),
         score: z.number().int().optional(),
+        notApplicable: z.boolean().optional(),
         textVal: z.string().max(MAX_TEXT_LENGTH).optional(),
         jsonVal: z.array(z.string().max(200)).max(50).optional(),
       })
@@ -32,6 +33,7 @@ export interface CriterionRule {
 export interface CleanAnswer {
   criterionId: string;
   score?: number;
+  notApplicable?: true;
   textVal?: string;
   jsonVal?: string[];
 }
@@ -53,7 +55,11 @@ function optionList(options: unknown): string[] | null {
  * scores inside the scale, choices from the allowed options.
  * Returns cleaned answers holding only the field each question type uses.
  */
-export function validateAnswers(criteria: CriterionRule[], answers: SubmissionInput['answers']): ValidationResult {
+export function validateAnswers(
+  criteria: CriterionRule[],
+  answers: SubmissionInput['answers'],
+  opts?: { allowNotApplicable?: boolean }
+): ValidationResult {
   const byId = new Map(criteria.map(c => [c.id, c]));
   const seen = new Set<string>();
   const clean: CleanAnswer[] = [];
@@ -67,6 +73,10 @@ export function validateAnswers(criteria: CriterionRule[], answers: SubmissionIn
     switch (crit.type) {
       case 'SCALE_0_TO_4':
       case 'SCALE_1_TO_5': {
+        if (opts?.allowNotApplicable && ans.notApplicable === true) {
+          clean.push({ criterionId: crit.id, notApplicable: true });
+          break;
+        }
         const [min, max] = SCALE_RANGES[crit.type];
         if (typeof ans.score !== 'number' || ans.score < min || ans.score > max) {
           return { ok: false, error: `Ratings must be between ${min} and ${max}.` };

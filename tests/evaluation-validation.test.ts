@@ -78,3 +78,27 @@ test('evaluation dates keep only the day', () => {
   const d = anonymizedEvaluationDate(new Date('2026-11-16T13:45:12.345Z'));
   assert.equal(d.toISOString(), '2026-11-16T00:00:00.000Z');
 });
+
+test('accepts N/A on scale questions when the form allows it', () => {
+  const answers = valid().map(a => (a.criterionId === 'q2' ? { criterionId: 'q2', notApplicable: true } : a));
+  const r = validateAnswers(criteria, answers, { allowNotApplicable: true });
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual(r.answers.find(a => a.criterionId === 'q2'), { criterionId: 'q2', notApplicable: true });
+});
+
+test('rejects N/A when the form does not allow it', () => {
+  const answers = valid().map(a => (a.criterionId === 'q2' ? { criterionId: 'q2', notApplicable: true } : a));
+  assert.equal(validateAnswers(criteria, answers).ok, false);
+});
+
+test('N/A is ignored on non-scale questions', () => {
+  const answers = valid().map(a => (a.criterionId === 'q5' ? { criterionId: 'q5', notApplicable: true } : a));
+  assert.equal(validateAnswers(criteria, answers, { allowNotApplicable: true }).ok, false); // text still required
+});
+
+test('a score with N/A set keeps only N/A', () => {
+  const answers = valid().map(a => (a.criterionId === 'q1' ? { criterionId: 'q1', score: 3, notApplicable: true } : a));
+  const r = validateAnswers(criteria, answers, { allowNotApplicable: true });
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual(r.answers[0], { criterionId: 'q1', notApplicable: true });
+});
