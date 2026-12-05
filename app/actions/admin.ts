@@ -2,7 +2,7 @@
 
 import { EducationLevel, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser, requireAdmin, requireProfessorAccess, requireStaff, scopeDepartmentId } from '@/lib/authz';
+import { getCurrentUser, requireAdmin, requireProfessorAccess, requireStaff, scopeDepartmentId, scopeEvaluationWhere } from '@/lib/authz';
 import { readSystemSettings } from '@/lib/settings';
 import { getOrComputeScoreCache } from '@/lib/scoring';
 
@@ -197,7 +197,7 @@ export async function recalculateStaleScoreCaches(academicYear?: string, semeste
 
 
 export async function getFacultyFeedback(professorId: string, academicYear?: string, semester?: string) {
-  await requireProfessorAccess(professorId);
+  const { scope } = await requireProfessorAccess(professorId);
 
   let termYear = academicYear;
   let termSem = semester;
@@ -214,6 +214,7 @@ export async function getFacultyFeedback(professorId: string, academicYear?: str
         professorId,
         academicYear: termYear,
         semester: termSem,
+        ...scopeEvaluationWhere(scope),
       },
       textVal: {
         not: null,

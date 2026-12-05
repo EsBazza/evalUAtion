@@ -1,7 +1,7 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { requireDepartmentAccess, requireProfessorAccess, requireRole } from '@/lib/authz';
+import { AuthorizationError, requireDepartmentAccess, requireProfessorAccess, requireRole, type EvaluationScope } from '@/lib/authz';
 import { readSystemSettings } from '@/lib/settings';
 import { computeFacultySummary } from '@/lib/scoring';
 import { describeAiError, generateAi } from '@/lib/ai';
@@ -14,16 +14,32 @@ export async function getFacultyProfessorId() {
 }
 
 /**
+ * A visiting sub admin may only work with per-subject summaries of their own department's
+ * subjects: the "all subjects" summary covers the professor's other departments too.
+ */
+async function assertSummaryInScope(scope: EvaluationScope, subjectId?: string) {
+  if (scope.kind !== 'department') return;
+  if (!subjectId || subjectId === 'all') {
+    throw new AuthorizationError("Choose one of your department's subjects to see its summary.");
+  }
+  const subject = await prisma.subject.findUnique({ where: { id: subjectId }, select: { departmentId: true } });
+  if (!subject || subject.departmentId !== scope.departmentId) throw new AuthorizationError();
+}
+
+/**
  * Regenerates the AI summary for one professor (admins, their sub admin, or the professor),
  * optionally for a single subject ("all" or omitted = every subject).
  */
 export async function processFacultyEvaluationSummary(professorId: string, academicYear?: string, semester?: string, subjectId?: string) {
-  await requireProfessorAccess(professorId);
+  const { scope } = await requireProfessorAccess(professorId);
+  await assertSummaryInScope(scope, subjectId);
+  // A subject belongs to one department, so a per-subject summary is already scoped
   return computeFacultySummary(professorId, academicYear, semester, subjectId);
 }
 
 export async function getFacultySummary(professorId: string, academicYear?: string, semester?: string, subjectId?: string) {
-  await requireProfessorAccess(professorId);
+  const { scope } = await requireProfessorAccess(professorId);
+  await assertSummaryInScope(scope, subjectId);
   const targetSubjectId = subjectId && subjectId !== 'all' ? subjectId : 'all';
 
   let termYear = academicYear;

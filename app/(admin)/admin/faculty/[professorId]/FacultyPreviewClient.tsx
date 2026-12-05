@@ -68,6 +68,13 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
     setLoading(true);
     try {
       const res = await getFacultyProfileData(id, year, sem, subjectId);
+      // A visiting sub admin starts on their first subject: the "all subjects" summary is not theirs to see
+      if (res.scope === 'department' && subjectId === 'all' && res.professor.subjects.length > 0) {
+        setSelectedSubjectId(res.professor.subjects[0].id);
+      } else if (res.subjectId !== subjectId) {
+        // The server swapped a subject outside the viewer's department for one inside it
+        setSelectedSubjectId(res.subjectId);
+      }
       setData(res);
     } catch (err: any) {
       toast.error(err.message || "Failed to load faculty preview details.");
@@ -127,6 +134,9 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
 
   const { professor, scoreCache, clusterScores, sectionScores, historicalScores, aiSummary, comments, evaluationLog } = data;
   const commentsList = comments || [];
+  // Visiting faculty: only the viewer's department's evaluations, no whole-term composite or history
+  const isScoped = data.scope === 'department';
+  const showSummary = !isScoped || selectedSubjectId !== 'all';
 
   return (
     <div className="space-y-6">
@@ -146,6 +156,13 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
           Go Back
         </Button>
       </div>
+
+      {isScoped && (
+        <div className="bg-ua-navy/5 border border-ua-navy/15 text-foreground dark:bg-ua-gold/10 dark:border-ua-gold/25 px-5 py-3 rounded-lg flex items-center gap-2 text-xs font-semibold shadow-sm">
+          <ShieldAlert className="size-4 text-ua-navy dark:text-ua-gold shrink-0" />
+          <span>Visiting faculty — showing {data.scopeDepartment || 'your department'} evaluations only</span>
+        </div>
+      )}
 
       {!isFacultyPageEnabled && (
         <div className="bg-ua-crimson/10 border border-ua-crimson/25 text-ua-crimson px-5 py-3 rounded-lg flex items-center gap-2 text-xs font-semibold shadow-sm animate-pulse">
@@ -199,7 +216,9 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
                 onChange={(e) => setSelectedSubjectId(e.target.value)} 
                 className="h-10 px-3 border border-border rounded-lg text-xs bg-card font-semibold w-44 text-foreground focus:ring-2 focus:ring-ua-gold/30 outline-none font-bold"
               >
-                <option value="all">All Subjects</option>
+                {!(data.scope === 'department' && professor?.subjects?.length > 0) && (
+                  <option value="all">All Subjects</option>
+                )}
                 {professor?.subjects?.map((sub: any) => (
                   <option key={sub.id} value={sub.id}>{sub.name} ({sub.code})</option>
                 ))}
@@ -273,7 +292,8 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
       <div id="faculty-report-content" className="space-y-6 bg-background p-4 rounded-xl">
 
       {/* 1. Analytics (Metric Cards Row) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className={cn("grid grid-cols-1 gap-6", !isScoped && "md:grid-cols-3")}>
+        {!isScoped && (
         <Card>
           <CardContent className="p-6 flex items-center justify-between">
             <div className="space-y-1">
@@ -295,10 +315,11 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
             )}
           </CardContent>
         </Card>
+        )}
 
         <Card>
           <CardContent className="p-6 flex flex-col justify-center space-y-1">
-            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Mathematical Score (70%)</span>
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">{isScoped ? 'Mathematical Score' : 'Mathematical Score (70%)'}</span>
             <h2 className="text-3xl font-bold font-sans text-muted-foreground">
               {scoreCache?.scaleScore !== null && scoreCache?.scaleScore !== undefined ? (
                 <CountUp end={scoreCache.scaleScore} suffix="%" />
@@ -307,6 +328,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
           </CardContent>
         </Card>
 
+        {!isScoped && (
         <Card>
           <CardContent className="p-6 flex flex-col justify-center space-y-1">
             <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">AI Sentiment Score (30%)</span>
@@ -317,6 +339,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
             </h2>
           </CardContent>
         </Card>
+        )}
       </div>
 
       {/* 2. Graphs Section */}
@@ -332,7 +355,8 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
           </Card>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className={cn("grid grid-cols-1 gap-6", !isScoped && "lg:grid-cols-3")}>
+          {!isScoped && (
           <Card className="lg:col-span-2">
             <CardHeader className="border-b border-border/40 pb-4">
               <CardTitle className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Historical Composite Trends</CardTitle>
@@ -341,6 +365,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
               <HistoricalTrendChart data={historicalScores} />
             </CardContent>
           </Card>
+          )}
 
           <Card>
             <CardHeader className="border-b border-border/40 pb-4">
@@ -413,7 +438,8 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
         </CardContent>
       </Card>
 
-      {/* 5. AI Evaluation Sentiment Analysis */}
+      {/* 5. AI Evaluation Sentiment Analysis (per subject only for visiting faculty) */}
+      {showSummary && (
       <Card className="relative overflow-hidden border-border/60">
         <div className="absolute top-0 left-0 w-1.5 h-full bg-ua-navy dark:bg-ua-gold" />
         <CardHeader className="border-b border-border/40 bg-muted/10 pb-4 flex flex-row justify-between items-center flex-wrap gap-2">
@@ -455,6 +481,7 @@ export default function FacultyPreviewClient({ professorId }: FacultyPreviewClie
           )}
         </CardContent>
       </Card>
+      )}
 
       </div>
     </div>

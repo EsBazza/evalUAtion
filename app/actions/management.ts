@@ -3,7 +3,8 @@
 import { prisma } from '@/lib/prisma';
 import { EducationLevel } from '@prisma/client';
 import { writeAuditLog } from '@/lib/audit';
-import { requireAdmin, requireProfessorAccess, AuthorizationError } from '@/lib/authz';
+import { requireAdmin, requireProfessorAccess, AuthorizationError, scopeEvaluationWhere } from '@/lib/authz';
+import { clusterAxes } from '@/lib/cluster-axes';
 import { readSystemSettings, newSectionCode } from '@/lib/settings';
 import { getOrComputeScoreCache } from '@/lib/scoring';
 
@@ -162,7 +163,9 @@ export async function getFacultyProfileData(
   semester?: string,
   subjectId?: string
 ) {
-  const { user } = await requireProfessorAccess(professorId);
+  const { user, scope } = await requireProfessorAccess(professorId);
+  // A visiting sub admin sees only evaluations from their own department's sections
+  const scoped = scope.kind === 'department';
   if (user.role === 'FACULTY') {
     const settings = await readSystemSettings();
     if (!settings.isFacultyPageEnabled) throw new AuthorizationError('The faculty results page is currently disabled.');
@@ -196,23 +199,34 @@ export async function getFacultyProfileData(
     throw new Error("Professor not found");
   }
 
-  // Extract unique subjects taught by this professor
-  const subjects = professor.teachingAssignments ? Array.from(
-    new Map(professor.teachingAssignments.map((a: any) => [a.subject.id, a.subject])).values()
-  ) : [];
+  // Extract unique subjects taught by this professor (only the viewer's department's when scoped)
+  const subjects = Array.from(
+    new Map(
+      (professor.teachingAssignments || [])
+        .filter(a => !scoped || a.subject.departmentId === scope.departmentId)
+        .map(a => [a.subject.id, a.subject])
+    ).values()
+  );
 
-  // 2. Fetch or compute the score cache
-  const scoreCache = await getOrComputeScoreCache(professorId, termYear, termSem);
+  // A scoped viewer may not open a subject outside their department: use their first subject instead
+  let effectiveSubjectId = subjectId && subjectId !== 'all' ? subjectId : 'all';
+  if (scoped && effectiveSubjectId !== 'all' && !subjects.some(s => s.id === effectiveSubjectId)) {
+    effectiveSubjectId = subjects[0]?.id ?? 'all';
+  }
+
+  // 2. Fetch or compute the score cache (whole-term composite, never shown to a scoped viewer)
+  const scoreCache = scoped ? null : await getOrComputeScoreCache(professorId, termYear, termSem);
 
   // 3. Fetch evaluations for cluster and section scores (optionally filtered by subjectId)
   const evaluationsWhere: any = {
     professorId,
     academicYear: termYear,
     semester: termSem,
+    ...scopeEvaluationWhere(scope),
   };
 
-  if (subjectId && subjectId !== 'all') {
-    evaluationsWhere.subjectId = subjectId;
+  if (effectiveSubjectId !== 'all') {
+    evaluationsWhere.subjectId = effectiveSubjectId;
   }
 
   const evaluations = await prisma.evaluation.findMany({
@@ -234,6 +248,7 @@ export async function getFacultyProfileData(
   });
 
   // Calculate cluster-wise averages (Radar Chart)
+  const ratedClusters: { title: string; order: number }[] = [];
   const clusterMap = new Map<string, { total: number; count: number }>();
   // Calculate section-wise averages (Bar Chart)
   const sectionMap = new Map<string, { total: number; count: number }>();
@@ -245,9 +260,13 @@ export async function getFacultyProfileData(
     const sectionName = evaluation.section.name;
     
     evaluation.answers.forEach((ans) => {
-      if (ans.score === null || ans.score === undefined) return;
       const clusterTitle = ans.criterion.cluster.title;
       const type = ans.criterion.type;
+      // Every rating cluster on the forms students answered is an axis, even if all answers were N/A
+      if (type === 'SCALE_0_TO_4' || type === 'SCALE_1_TO_5') {
+        ratedClusters.push({ title: clusterTitle, order: ans.criterion.cluster.order });
+      }
+      if (ans.score === null || ans.score === undefined) return;
 
       let normalized = 0;
       if (type === 'SCALE_0_TO_4') {
@@ -280,7 +299,7 @@ export async function getFacultyProfileData(
   const dynamicAiScore = scoreCache?.aiQualityScore || null;
   let dynamicCompositeScore = null;
 
-  if (dynamicScaleScore !== null) {
+  if (dynamicScaleScore !== null && !scoped) {
     if (dynamicAiScore !== null) {
       dynamicCompositeScore = Number((dynamicScaleScore * 0.7 + dynamicAiScore * 0.3).toFixed(1));
     } else {
@@ -288,27 +307,16 @@ export async function getFacultyProfileData(
     }
   }
 
-  // Find the active template for this professor's department/level to get all clusters
-  let activeTemplate = await prisma.template.findFirst({
-    where: {
-      level: professor.department.level,
-      isActive: true,
-      departmentId: professor.departmentId,
-      subjects: { none: {} },
-    },
-    include: {
-      clusters: {
-        orderBy: { order: 'asc' }
-      }
-    }
-  });
+  // Radar axes come from the clusters that were rated; with no ratings yet, fall back to the
+  // active template for this professor's department/level
+  let axisTitles = clusterAxes(ratedClusters);
 
-  if (!activeTemplate) {
-    activeTemplate = await prisma.template.findFirst({
+  if (axisTitles.length === 0) {
+    let activeTemplate = await prisma.template.findFirst({
       where: {
         level: professor.department.level,
         isActive: true,
-        departmentId: null,
+        departmentId: professor.departmentId,
         subjects: { none: {} },
       },
       include: {
@@ -317,30 +325,43 @@ export async function getFacultyProfileData(
         }
       }
     });
+
+    if (!activeTemplate) {
+      activeTemplate = await prisma.template.findFirst({
+        where: {
+          level: professor.department.level,
+          isActive: true,
+          departmentId: null,
+          subjects: { none: {} },
+        },
+        include: {
+          clusters: {
+            orderBy: { order: 'asc' }
+          }
+        }
+      });
+    }
+
+    axisTitles = clusterAxes(activeTemplate?.clusters || []);
   }
 
-  const clusterScores = (activeTemplate?.clusters || [])
-    .filter(cluster => {
-      const lower = cluster.title.toLowerCase();
-      return !lower.includes("comments") && !lower.includes("suggestions");
-    })
-    .map((cluster) => {
-      const val = clusterMap.get(cluster.title);
-      return {
-        title: cluster.title,
-        subject: cluster.title.replace(/^Cluster \d+:\s*/, ''), // Clean standard prefixes
-        score: val && val.count > 0 ? Number((val.total / val.count).toFixed(1)) : null,
-        fullMark: 100,
-      };
-    });
+  const clusterScores = axisTitles.map((title) => {
+    const val = clusterMap.get(title);
+    return {
+      title,
+      subject: title.replace(/^Cluster \d+:\s*/, ''), // Clean standard prefixes
+      score: val && val.count > 0 ? Number((val.total / val.count).toFixed(1)) : null,
+      fullMark: 100,
+    };
+  });
 
   const sectionScores = Array.from(sectionMap.entries()).map(([name, val]) => ({
     name,
     score: Number((val.total / val.count).toFixed(1)),
   }));
 
-  // 4. Fetch historical scores (Line Chart)
-  const historicalCaches = await prisma.scoreCache.findMany({
+  // 4. Fetch historical scores (Line Chart): whole-term composites, so none for a scoped viewer
+  const historicalCaches = scoped ? [] : await prisma.scoreCache.findMany({
     where: { professorId },
     orderBy: [
       { academicYear: 'asc' },
@@ -354,8 +375,9 @@ export async function getFacultyProfileData(
   }));
 
   // 5. Fetch AI Narrative Summary
-  const summarySubjectId = (subjectId && subjectId !== 'all') ? subjectId : "all";
-  const aiSummary = await prisma.aiSummary.findUnique({
+  // The "all subjects" summary covers every department's evaluations, so a scoped viewer never gets it
+  const summarySubjectId = effectiveSubjectId;
+  const aiSummary = scoped && summarySubjectId === 'all' ? null : await prisma.aiSummary.findUnique({
     where: {
       professorId_academicYear_semester_subjectId: {
         professorId,
@@ -391,13 +413,20 @@ export async function getFacultyProfileData(
       email: professor.email,
       department: professor.department.name,
       level: professor.department.level,
-      sections: professor.sections.map(s => s.name).join(', '),
+      sections: professor.sections
+        .filter(s => !scoped || s.departmentId === scope.departmentId)
+        .map(s => s.name).join(', '),
       subjects, // Return professor's subject options
     },
+    scope: scope.kind,
+    scopeDepartment: scoped
+      ? (await prisma.department.findUnique({ where: { id: scope.departmentId }, select: { name: true } }))?.name ?? null
+      : null,
+    subjectId: effectiveSubjectId,
     scoreCache: {
       scaleScore: dynamicScaleScore,
-      aiQualityScore: dynamicAiScore,
-      compositeScore: dynamicCompositeScore,
+      aiQualityScore: scoped ? null : dynamicAiScore,
+      compositeScore: scoped ? null : dynamicCompositeScore,
       isStale: scoreCache?.isStale || false,
       lastComputedAt: scoreCache?.lastComputedAt || null,
     },
