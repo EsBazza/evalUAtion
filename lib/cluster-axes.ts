@@ -1,5 +1,5 @@
 /** Words that mark a written-feedback section, which has no score to chart. */
-const FEEDBACK_WORDS = ['comments', 'suggestions', 'feedback'];
+const FEEDBACK_WORDS = ['comments', 'suggestions'];
 
 /**
  * Radar axes from the clusters that were actually rated. Clusters that share a title

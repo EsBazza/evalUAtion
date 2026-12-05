@@ -18,6 +18,8 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
 
   const { professor, scoreCache, clusterScores, aiSummary, comments, evaluationLog } = data;
   const commentsList = comments || [];
+  // Visiting faculty: only the viewer's department's evaluations, so no whole-term composite or AI score
+  const isScoped = data.scope === 'department';
 
   return (
     <div className="relative min-h-screen bg-white text-slate-800 p-6 max-w-[800px] mx-auto print:p-0">
@@ -57,9 +59,16 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
         )}
       </div>
 
+      {isScoped && (
+        <div className="border border-[#0B2F64]/20 bg-[#0B2F64]/5 text-slate-800 px-4 py-2.5 rounded-lg mb-6 text-xs font-semibold print-card">
+          Visiting faculty — this report covers {data.scopeDepartment || 'your department'} evaluations only
+        </div>
+      )}
+
       {/* 2. Metric Cards Row (Composite, Math, AI scores with enhanced brand colors) */}
-      <div className="grid grid-cols-3 gap-4 mb-6 print-card">
+      <div className={cn("grid gap-4 mb-6 print-card", isScoped ? "grid-cols-1" : "grid-cols-3")}>
         {/* Composite Score Card - styled in full University Navy with Gold score */}
+        {!isScoped && (
         <div className="bg-[#0B2F64] text-white rounded-xl p-4 flex flex-col justify-between border border-[#0B2F64] shadow-sm">
           <div>
             <span className="block text-[9px] font-bold text-slate-200 uppercase tracking-widest leading-none">
@@ -82,11 +91,12 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
             </span>
           )}
         </div>
+        )}
 
         {/* Mathematical Score Card - Highlighted with Gold top border */}
         <div className="border border-slate-200 border-t-4 border-t-[#D4AF37] rounded-xl p-4 flex flex-col justify-center bg-slate-50/50">
           <span className="block text-[9px] font-bold text-slate-500 uppercase tracking-widest leading-none">
-            Math Score (70%)
+            {isScoped ? 'Math Score' : 'Math Score (70%)'}
           </span>
           <h2 className="text-2xl font-bold font-sans text-slate-700 mt-2">
             {scoreCache?.scaleScore !== null && scoreCache?.scaleScore !== undefined ? (
@@ -96,6 +106,7 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
         </div>
 
         {/* AI Sentiment Score Card - Highlighted with Navy top border */}
+        {!isScoped && (
         <div className="border border-slate-200 border-t-4 border-t-[#0B2F64] rounded-xl p-4 flex flex-col justify-center bg-slate-50/50">
           <span className="block text-[9px] font-bold text-slate-500 uppercase tracking-widest leading-none">
             AI Sentiment (30%)
@@ -106,6 +117,7 @@ export default function FacultyPrintClient({ data, academicYear, semester }: Fac
             ) : 'N/A'}
           </h2>
         </div>
+        )}
       </div>
 
       {/* 3. Graphs Grid (Radar Chart & Evaluation Log side-by-side) */}

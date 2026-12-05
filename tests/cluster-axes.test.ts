@@ -10,7 +10,11 @@ test('merges clusters with the same title into one axis', () => {
 });
 
 test('drops comment sections', () => {
-  assert.deepEqual(clusterAxes([{ title: 'QUALITATIVE FEEDBACK', order: 3 }, { title: 'Cluster 1: Teaching', order: 1 }]), ['Cluster 1: Teaching']);
+  assert.deepEqual(clusterAxes([{ title: 'Student Comments', order: 3 }, { title: 'Cluster 1: Teaching', order: 1 }]), ['Cluster 1: Teaching']);
+});
+
+test('keeps a rated cluster whose title mentions feedback', () => {
+  assert.deepEqual(clusterAxes([{ title: 'Assessment and Feedback', order: 2 }, { title: 'Cluster 1: Teaching', order: 1 }]), ['Cluster 1: Teaching', 'Assessment and Feedback']);
 });
 
 test('sorts by the lowest order seen for a title, ties by first seen', () => {

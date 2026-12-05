@@ -1,5 +1,6 @@
 // One-time: create the seven NSTP facilitator evaluation forms (inactive) and link
-// them to their subjects. Safe to re-run: forms that already exist are skipped.
+// them to their subjects. Safe to re-run: forms that already exist are not created again, but
+// their subjects are still linked (only subjects not linked to any form).
 import pg from 'pg';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -26,31 +27,9 @@ async function main() {
     const title = `NSTP Facilitator Evaluation — ${form.sectionTitle}`;
 
     const existing = await prisma.template.findFirst({ where: { title }, select: { id: true } });
-    if (existing) {
-      console.log(`skipped: "${title}" already exists`);
-      continue;
-    }
-
-    // Single nested create: the form, its clusters and criteria are all-or-nothing.
-    const template = await prisma.template.create({
-      data: {
-        title,
-        instructions: INSTRUCTIONS,
-        scaleType: '1_TO_5',
-        level: 'COLLEGE',
-        departmentId: dept ? dept.id : null,
-        isActive: false,
-        allowNotApplicable: true,
-        clusters: {
-          create: [
-            { title: OVERALL_TITLE, order: 1, criteria: { create: OVERALL_ITEMS.map((q, i) => scale(q, i + 1)) } },
-            { title: form.sectionTitle, order: 2, criteria: { create: form.items.map((q, i) => scale(q, i + 1)) } },
-            { title: 'QUALITATIVE FEEDBACK', order: 3, criteria: { create: FEEDBACK_ITEMS.map((q, i) => text(q, i + 1)) } },
-          ],
-        },
-      },
-    });
-    console.log(`created: "${title}"`);
+    // An existing form is not created again, but its subjects are still linked below
+    const template = existing ?? await createForm(title, form, dept);
+    console.log(existing ? `exists, not created: "${title}"` : `created: "${title}"`);
 
     const subjects = await prisma.subject.findMany({ where: { code: form.subjectCode } });
     if (subjects.length === 0) {
@@ -58,6 +37,11 @@ async function main() {
       continue;
     }
     for (const subject of subjects) {
+      if (subject.templateId === template.id) {
+        console.log(`already linked: ${form.subjectCode}`);
+        continue;
+      }
+      // Never take a subject away from another form
       if (subject.templateId) {
         console.log(`subject already linked to another form, skipped: ${form.subjectCode}`);
         continue;
@@ -66,6 +50,28 @@ async function main() {
       console.log(`linked: ${form.subjectCode}`);
     }
   }
+}
+
+async function createForm(title, form, dept) {
+  // Single nested create: the form, its clusters and criteria are all-or-nothing.
+  return prisma.template.create({
+    data: {
+      title,
+      instructions: INSTRUCTIONS,
+      scaleType: '1_TO_5',
+      level: 'COLLEGE',
+      departmentId: dept ? dept.id : null,
+      isActive: false,
+      allowNotApplicable: true,
+      clusters: {
+        create: [
+          { title: OVERALL_TITLE, order: 1, criteria: { create: OVERALL_ITEMS.map((q, i) => scale(q, i + 1)) } },
+          { title: form.sectionTitle, order: 2, criteria: { create: form.items.map((q, i) => scale(q, i + 1)) } },
+          { title: 'QUALITATIVE FEEDBACK', order: 3, criteria: { create: FEEDBACK_ITEMS.map((q, i) => text(q, i + 1)) } },
+        ],
+      },
+    },
+  });
 }
 
 main()
