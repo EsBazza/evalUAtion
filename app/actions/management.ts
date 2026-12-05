@@ -294,6 +294,7 @@ export async function getFacultyProfileData(
       level: professor.department.level,
       isActive: true,
       departmentId: professor.departmentId,
+      subjects: { none: {} },
     },
     include: {
       clusters: {
@@ -308,6 +309,7 @@ export async function getFacultyProfileData(
         level: professor.department.level,
         isActive: true,
         departmentId: null,
+        subjects: { none: {} },
       },
       include: {
         clusters: {

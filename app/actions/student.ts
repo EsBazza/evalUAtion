@@ -23,15 +23,42 @@ const TEMPLATE_INCLUDE = {
 async function findActiveTemplate(level: EducationLevel, departmentId?: string | null) {
   if (departmentId) {
     const override = await prisma.template.findFirst({
-      where: { level, isActive: true, departmentId },
+      where: { level, isActive: true, departmentId, subjects: { none: {} } },
       include: TEMPLATE_INCLUDE,
     });
     if (override) return override;
   }
   return prisma.template.findFirst({
-    where: { level, isActive: true, departmentId: null },
+    where: { level, isActive: true, departmentId: null, subjects: { none: {} } },
     include: TEMPLATE_INCLUDE,
   });
+}
+
+/** The form for a subject: its linked form (even if inactive), else the department/level form. */
+async function resolveTemplate(sectionId: string, subjectId: string) {
+  const [section, subject] = await Promise.all([
+    prisma.section.findUnique({ where: { id: sectionId }, include: { department: true } }),
+    prisma.subject.findUnique({ where: { id: subjectId }, select: { templateId: true } }),
+  ]);
+  if (!section) return null;
+  if (subject?.templateId) {
+    const linked = await prisma.template.findUnique({
+      where: { id: subject.templateId },
+      include: TEMPLATE_INCLUDE,
+    });
+    if (linked) return linked;
+  }
+  return findActiveTemplate(section.department.level, section.departmentId);
+}
+
+export async function getEvaluationTemplateFor(sectionId: string, subjectId: string) {
+  await requireUser();
+  const assignment = await prisma.teachingAssignment.findFirst({
+    where: { sectionId, subjectId },
+    select: { id: true },
+  });
+  if (!assignment) return null;
+  return resolveTemplate(sectionId, subjectId);
 }
 
 export async function getDepartments(level: EducationLevel) {
@@ -121,7 +148,7 @@ export async function submitProfessorEvaluation(input: unknown) {
     }
 
     // The server picks the template; the client can't choose a different one
-    const template = await findActiveTemplate(section.department.level, section.departmentId);
+    const template = await resolveTemplate(sectionId, subjectId);
     if (!template) {
       return { success: false, error: 'There is no active evaluation form for your department.' };
     }
@@ -129,7 +156,7 @@ export async function submitProfessorEvaluation(input: unknown) {
     const criteria: CriterionRule[] = template.clusters.flatMap(c =>
       c.criteria.map(q => ({ id: q.id, type: q.type, options: q.options }))
     );
-    const checked = validateAnswers(criteria, answers);
+    const checked = validateAnswers(criteria, answers, { allowNotApplicable: template.allowNotApplicable });
     if (!checked.ok) return { success: false, error: checked.error };
 
     await prisma.$transaction(async (tx) => {
@@ -169,6 +196,7 @@ export async function submitProfessorEvaluation(input: unknown) {
               id: randomUUID(),
               criterionId: ans.criterionId,
               score: ans.score,
+              notApplicable: ans.notApplicable ?? false,
               textVal: ans.textVal,
               jsonVal: ans.jsonVal,
             })),
