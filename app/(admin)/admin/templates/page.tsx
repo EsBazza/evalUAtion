@@ -15,6 +15,8 @@ import { toast } from '@/components/ui-ua/toast';
 import { Modal } from '@/components/ui-ua/modal';
 import { cn } from '@/lib/utils';
 
+const LINKED_FORM_ACTIVATE_MESSAGE = "This form is linked to subjects; unlink them first.";
+
 export default function TemplatesDashboard() {
   const [templates, setTemplates] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
@@ -450,6 +452,7 @@ export default function TemplatesDashboard() {
                   <AnimatePresence initial={false}>
                     {sortedTemplates.map((temp, index) => {
                       const isLastRow = index === sortedTemplates.length - 1;
+                      const linkedSubjectCount: number = temp.subjects?.length || 0;
                       return (
                         <motion.tr 
                           key={temp.id} 
@@ -460,7 +463,14 @@ export default function TemplatesDashboard() {
                           transition={{ duration: 0.15 }}
                           className="hover:bg-muted/10 transition-all"
                         >
-                          <td className="p-4 font-bold text-foreground">{temp.title}</td>
+                          <td className="p-4 font-bold text-foreground">
+                            {temp.title}
+                            {linkedSubjectCount > 0 && (
+                              <span className="ml-2 inline-block px-2 py-0.5 bg-ua-gold/10 border border-ua-gold/30 text-ua-navy dark:text-ua-gold rounded-full font-bold text-[10px] align-middle">
+                                Linked to {linkedSubjectCount} subject(s)
+                              </span>
+                            )}
+                          </td>
                           <td className="p-4 text-muted-foreground font-bold uppercase text-xs">{temp.level}</td>
                           <td className="p-4 text-muted-foreground font-semibold">
                             {temp.department?.name || <span className="text-muted-foreground/60 italic text-xs font-medium">Global</span>}
@@ -512,15 +522,19 @@ export default function TemplatesDashboard() {
                                       Deactivate
                                     </button>
                                   ) : (
-                                    <button 
-                                      onClick={() => {
-                                        setActiveKebabId(null);
-                                        handleOpenSetActiveModal(temp);
-                                      }}
-                                      className="w-full text-left px-4 py-2 text-xs font-bold text-ua-navy dark:text-ua-gold hover:bg-muted/80 transition cursor-pointer"
-                                    >
-                                      Set Active
-                                    </button>
+                                    // Wrapper carries the tooltip: some browsers show no title on a disabled button
+                                    <span className="block" title={linkedSubjectCount > 0 ? LINKED_FORM_ACTIVATE_MESSAGE : undefined}>
+                                      <button
+                                        onClick={() => {
+                                          setActiveKebabId(null);
+                                          handleOpenSetActiveModal(temp);
+                                        }}
+                                        disabled={linkedSubjectCount > 0}
+                                        className="w-full text-left px-4 py-2 text-xs font-bold text-ua-navy dark:text-ua-gold hover:bg-muted/80 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                      >
+                                        Set Active
+                                      </button>
+                                    </span>
                                   )}
                                   
                                   <div className="border-t border-border/40 my-1" />

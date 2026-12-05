@@ -12,6 +12,7 @@ export async function getTemplateDetails(templateId: string) {
     where: { id: templateId },
     include: {
       department: true,
+      subjects: { select: { id: true } },
       clusters: {
         include: {
           criteria: { orderBy: { order: 'asc' } },
@@ -74,6 +75,7 @@ export async function updateTemplateMetadata(
     level: EducationLevel;
     scaleType?: string;
     departmentId?: string | null;
+    allowNotApplicable?: boolean;
   }
 ) {
   await requireAdmin();
@@ -106,7 +108,8 @@ export async function updateTemplateMetadata(
       title: data.title,
       level: data.level,
       scaleType: data.scaleType || undefined,
-      departmentId: depId
+      departmentId: depId,
+      allowNotApplicable: data.allowNotApplicable,
     }
   });
 
@@ -136,6 +139,7 @@ export async function saveEvaluationTemplate(templateId: string, data: {
   instructions?: string | null;
   scaleType?: string;
   level: EducationLevel;
+  allowNotApplicable?: boolean;
   clusters: {
     id?: string;
     title: string;
@@ -212,6 +216,7 @@ export async function saveEvaluationTemplate(templateId: string, data: {
       instructions: data.instructions || null,
       scaleType: data.scaleType || undefined,
       level: data.level,
+      allowNotApplicable: data.allowNotApplicable,
     }
   });
 
@@ -283,6 +288,7 @@ export async function setActiveTemplateAction(
   const target = await prisma.template.findUnique({
     where: { id: templateId },
     include: {
+      subjects: { select: { id: true } },
       clusters: {
         include: {
           criteria: true
@@ -292,6 +298,10 @@ export async function setActiveTemplateAction(
   });
 
   if (!target) throw new Error("Template not found");
+  // A subject-linked form is used only for its subjects; activating it level-wide would mix the two roles
+  if (target.subjects.length > 0) {
+    throw new Error("This form is linked to subjects; unlink them first.");
+  }
 
   await prisma.$transaction(async (tx) => {
     if (activationType === 'GLOBAL') {
@@ -340,6 +350,7 @@ export async function setActiveTemplateAction(
           title: `${target.title}${suffix}`,
           instructions: target.instructions,
           scaleType: target.scaleType,
+          allowNotApplicable: target.allowNotApplicable,
           level: target.level,
           departmentId: targetDepartmentId,
           isActive: true
@@ -392,3 +403,65 @@ export async function deactivateTemplateAction(templateId: string) {
   return res;
 }
 
+
+export async function getLinkableSubjects() {
+  await requireAdmin();
+  const subjects = await prisma.subject.findMany({
+    select: {
+      id: true,
+      name: true,
+      code: true,
+      templateId: true,
+      department: { select: { name: true } },
+    },
+    orderBy: [{ department: { name: 'asc' } }, { code: 'asc' }],
+  });
+  return subjects.map(s => ({
+    id: s.id,
+    name: s.name,
+    code: s.code,
+    departmentName: s.department.name,
+    templateId: s.templateId,
+  }));
+}
+
+export async function setTemplateSubjects(templateId: string, subjectIds: string[]) {
+  await requireAdmin();
+  const ids = [...new Set(subjectIds)];
+
+  const template = await prisma.$transaction(async (tx) => {
+    const target = await tx.template.findUnique({
+      where: { id: templateId },
+      select: { title: true, isActive: true },
+    });
+    if (!target) throw new Error("Template not found");
+    // An active level-wide form would silently turn subject-only (and drop out of the level fallback)
+    if (ids.length > 0 && target.isActive) {
+      throw new Error("Deactivate this form before linking it to subjects.");
+    }
+
+    if (ids.length > 0) {
+      const found = await tx.subject.count({ where: { id: { in: ids } } });
+      if (found !== ids.length) throw new Error("One or more selected subjects no longer exist. Please reload and try again.");
+    }
+
+    await tx.subject.updateMany({
+      where: { templateId, id: { notIn: ids } },
+      data: { templateId: null },
+    });
+    if (ids.length > 0) {
+      // Subjects linked to another form move to this one
+      await tx.subject.updateMany({
+        where: { id: { in: ids } },
+        data: { templateId },
+      });
+    }
+    return target;
+  });
+
+  await writeAuditLog('TEMPLATE_SUBJECTS_LINKED', {
+    desc: `Linked template "${template.title}" to ${ids.length} subject(s)`,
+  });
+
+  return { success: true as const };
+}

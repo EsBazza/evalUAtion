@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState, useRef } from 'react';
 import { useForm } from 'react-hook-form';
-import { getTemplateDetails, saveEvaluationTemplate, updateTemplateMetadata } from '@/app/actions/templates';
+import { getTemplateDetails, saveEvaluationTemplate, updateTemplateMetadata, getLinkableSubjects, setTemplateSubjects } from '@/app/actions/templates';
 import { getDepartments } from '@/app/actions/admin';
 import { EducationLevel, QuestionType } from '@prisma/client';
 import Link from 'next/link';
@@ -20,6 +20,7 @@ interface FormValues {
   title: string;
   instructions?: string | null;
   scaleType?: string;
+  allowNotApplicable: boolean;
   level: EducationLevel;
   departmentId?: string | null;
   clusters: {
@@ -93,6 +94,9 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
   const [metadataSaving, setMetadataSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [departments, setDepartments] = useState<any[]>([]);
+  const [linkableSubjects, setLinkableSubjects] = useState<LinkableSubject[]>([]);
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([]);
+  const [templateIsActive, setTemplateIsActive] = useState(false);
 
   // Modal States
   const [isClusterModalOpen, setIsClusterModalOpen] = useState(false);
@@ -111,6 +115,7 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
       title: '',
       instructions: '',
       scaleType: '0_TO_4',
+      allowNotApplicable: false,
       level: 'COLLEGE',
       departmentId: null,
       clusters: []
@@ -170,13 +175,17 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
             }))
           }));
 
-          const deps = await getDepartments();
+          const [deps, subjects] = await Promise.all([getDepartments(), getLinkableSubjects()]);
           setDepartments(deps);
+          setLinkableSubjects(subjects);
+          setSelectedSubjectIds(data.subjects.map((s) => s.id));
+          setTemplateIsActive(data.isActive);
 
           reset({
             title: data.title,
             instructions: data.instructions || '',
             scaleType: data.scaleType,
+            allowNotApplicable: data.allowNotApplicable,
             level: data.level as EducationLevel,
             departmentId: data.departmentId || null,
             clusters: formattedClusters
@@ -198,6 +207,7 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
         title: formValues.title,
         level: formValues.level,
         scaleType: formValues.scaleType,
+        allowNotApplicable: formValues.allowNotApplicable,
         departmentId: formValues.departmentId
       });
       toast.success("Template metadata updated successfully!");
@@ -225,10 +235,14 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
       };
 
       await saveEvaluationTemplate(templateId, payload);
+      await setTemplateSubjects(templateId, selectedSubjectIds);
       toast.success("Template successfully saved!");
       
-      const data = await getTemplateDetails(templateId);
+      const [data, subjects] = await Promise.all([getTemplateDetails(templateId), getLinkableSubjects()]);
+      setLinkableSubjects(subjects);
       if (data) {
+        setSelectedSubjectIds(data.subjects.map((s) => s.id));
+        setTemplateIsActive(data.isActive);
         const formattedClusters = data.clusters.map((c) => ({
           id: c.id,
           title: c.title,
@@ -245,6 +259,7 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
           title: data.title,
           instructions: data.instructions || '',
           scaleType: data.scaleType,
+          allowNotApplicable: data.allowNotApplicable,
           level: data.level as EducationLevel,
           departmentId: data.departmentId || null,
           clusters: formattedClusters
@@ -586,6 +601,14 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
                         <option value="0_TO_4">0 to 4 Scale (College / Graduate / SHS)</option>
                         <option value="1_TO_5">1 to 5 Scale (JHS / standard)</option>
                       </select>
+                      <label className="mt-2 flex items-center gap-2 text-xs font-semibold text-muted-foreground cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          {...register('allowNotApplicable')}
+                          className="h-4 w-4 rounded border-border"
+                        />
+                        Allow N/A on ratings
+                      </label>
                     </div>
                     
                     {(formValues.level === 'COLLEGE' || formValues.level === 'GRADUATE') ? (
@@ -617,6 +640,14 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
                       className="w-full p-3 text-xs border border-border rounded-lg bg-card text-foreground focus:ring-2 focus:ring-ua-gold/30 outline-none"
                     />
                   </div>
+
+                  <SubjectLinkPicker
+                    templateId={templateId}
+                    subjects={linkableSubjects}
+                    selectedIds={selectedSubjectIds}
+                    onChange={setSelectedSubjectIds}
+                    templateIsActive={templateIsActive}
+                  />
                 </CardContent>
               </Card>
 
@@ -785,6 +816,87 @@ export default function TemplateEditor({ params }: { params: Promise<{ templateI
         </div>
       </Modal>
 
+    </div>
+  );
+}
+
+type LinkableSubject = Awaited<ReturnType<typeof getLinkableSubjects>>[number];
+
+const LINK_WHILE_ACTIVE_MESSAGE = "Deactivate this form before linking it to subjects.";
+
+// "Used for subjects" multi-select, grouped by department. Saved with "Save Template".
+function SubjectLinkPicker({
+  templateId,
+  subjects,
+  selectedIds,
+  onChange,
+  templateIsActive,
+}: {
+  templateId: string;
+  subjects: LinkableSubject[];
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+  templateIsActive: boolean;
+}) {
+  const groups = new Map<string, LinkableSubject[]>();
+  for (const subject of subjects) {
+    const list = groups.get(subject.departmentName) ?? [];
+    list.push(subject);
+    groups.set(subject.departmentName, list);
+  }
+
+  const toggle = (id: string, checked: boolean) => {
+    onChange(checked ? [...selectedIds, id] : selectedIds.filter((x) => x !== id));
+  };
+
+  return (
+    <div className="border-t border-border/40 pt-3">
+      <label className="block text-xs font-semibold text-muted-foreground mb-1">
+        Used for subjects {selectedIds.length > 0 && `(${selectedIds.length} selected)`}
+      </label>
+      <p className="text-[10px] text-muted-foreground mb-2">
+        Students in these subjects get this form instead of the level&apos;s active form. Saved with &quot;Save Template&quot;.
+      </p>
+      {templateIsActive && (
+        <p className="text-[10px] font-bold text-ua-crimson mb-2">{LINK_WHILE_ACTIVE_MESSAGE}</p>
+      )}
+      {subjects.length === 0 ? (
+        <p className="text-xs text-muted-foreground italic">No subjects found.</p>
+      ) : (
+        <div
+          className={cn(
+            "max-h-64 overflow-y-auto border border-border rounded-lg p-3 space-y-3 bg-card",
+            templateIsActive && "opacity-60"
+          )}
+          title={templateIsActive ? LINK_WHILE_ACTIVE_MESSAGE : undefined}
+        >
+          {[...groups.entries()].map(([departmentName, list]) => (
+            <div key={departmentName} className="space-y-1">
+              <h5 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{departmentName}</h5>
+              {list.map((subject) => {
+                const checked = selectedIds.includes(subject.id);
+                const movesFromOtherForm = !!subject.templateId && subject.templateId !== templateId;
+                return (
+                  <label key={subject.id} className="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      // An active form can still have links removed, but no new ones added
+                      disabled={templateIsActive && !checked}
+                      onChange={(e) => toggle(subject.id, e.target.checked)}
+                      className="h-4 w-4 rounded border-border"
+                    />
+                    <span>{subject.code} — {subject.name}</span>
+                    {movesFromOtherForm && (
+                      <span className="text-[10px] font-medium text-muted-foreground italic">(moves from another form)</span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

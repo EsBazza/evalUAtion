@@ -50,6 +50,7 @@ export async function getTemplates() {
   return prisma.template.findMany({
     include: {
       department: true,
+      subjects: { select: { id: true } },
       clusters: {
         include: {
           criteria: { orderBy: { order: 'asc' } },

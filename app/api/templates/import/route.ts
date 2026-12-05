@@ -116,6 +116,7 @@ OUTPUT SCHEMA (return ONLY valid JSON, no markdown, no extra text):
 {
   "instructions": "Optional global instructions text from the document header",
   "scaleType": "0_TO_4" | "1_TO_5",
+  "allowNotApplicable": boolean,
   "clusters": [
     {
       "title": "Cluster Name",
@@ -141,7 +142,8 @@ EXTRACTION RULES:
 6. For "areas to improve" or checkboxes → type "CHECKBOX_AREAS" with options array.
 7. For open-ended text questions → type "TEXT_LONG", options should be null or omitted.
 8. Keep cluster and criterion order values sequential starting from 1.
-9. Return ONLY the JSON object. No markdown fences, no explanation.`;
+9. "allowNotApplicable": true if the rating table has an N/A / Not Applicable column, otherwise false.
+10. Return ONLY the JSON object. No markdown fences, no explanation.`;
 
     let responseText: string;
     let aiProvider: string;
@@ -207,6 +209,7 @@ EXTRACTION RULES:
           isActive: false,
           instructions: data.instructions?.trim() || null,
           scaleType: data.scaleType || (level === 'JHS' || level === 'SHS' ? '1_TO_5' : '0_TO_4'),
+          allowNotApplicable: data.allowNotApplicable === true,
           ...(departmentId ? { departmentId } : {}),
         },
       });
