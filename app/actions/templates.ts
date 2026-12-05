@@ -432,12 +432,20 @@ export async function setTemplateSubjects(templateId: string, subjectIds: string
   const template = await prisma.$transaction(async (tx) => {
     const target = await tx.template.findUnique({
       where: { id: templateId },
-      select: { title: true, isActive: true },
+      select: { title: true, isActive: true, subjects: { select: { id: true } } },
     });
     if (!target) throw new Error("Template not found");
+    // Nothing to change: skip the writes and the audit entry
+    const current = new Set(target.subjects.map(s => s.id));
+    if (current.size === ids.length && ids.every(id => current.has(id))) return null;
     // An active level-wide form would silently turn subject-only (and drop out of the level fallback)
     if (ids.length > 0 && target.isActive) {
       throw new Error("Deactivate this form before linking it to subjects.");
+    }
+    // Students of a linked subject would get a form with nothing to answer
+    if (ids.length > 0) {
+      const questions = await tx.criterion.count({ where: { cluster: { templateId } } });
+      if (questions === 0) throw new Error("Add questions to this form before linking it to subjects.");
     }
 
     if (ids.length > 0) {
@@ -458,6 +466,7 @@ export async function setTemplateSubjects(templateId: string, subjectIds: string
     }
     return target;
   });
+  if (!template) return { success: true as const };
 
   await writeAuditLog('TEMPLATE_SUBJECTS_LINKED', {
     desc: `Linked template "${template.title}" to ${ids.length} subject(s)`,

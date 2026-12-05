@@ -5,6 +5,7 @@ import { EducationLevel, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireRole, requireUser } from '@/lib/authz';
 import { readSystemSettings } from '@/lib/settings';
+import { chooseTemplateId } from '@/lib/template-choice';
 import {
   anonymizedEvaluationDate,
   submissionSchema,
@@ -19,36 +20,32 @@ const TEMPLATE_INCLUDE = {
   },
 } satisfies Prisma.TemplateInclude;
 
-/** Department override first, then the level-wide (global) template. */
-async function findActiveTemplate(level: EducationLevel, departmentId?: string | null) {
-  if (departmentId) {
-    const override = await prisma.template.findFirst({
-      where: { level, isActive: true, departmentId, subjects: { none: {} } },
-      include: TEMPLATE_INCLUDE,
-    });
-    if (override) return override;
-  }
-  return prisma.template.findFirst({
-    where: { level, isActive: true, departmentId: null, subjects: { none: {} } },
-    include: TEMPLATE_INCLUDE,
-  });
-}
-
 /** The form for a subject: its linked form (even if inactive), else the department/level form. */
 async function resolveTemplate(sectionId: string, subjectId: string) {
   const [section, subject] = await Promise.all([
-    prisma.section.findUnique({ where: { id: sectionId }, include: { department: true } }),
-    prisma.subject.findUnique({ where: { id: subjectId }, select: { templateId: true } }),
+    prisma.section.findUnique({ where: { id: sectionId }, select: { departmentId: true, department: { select: { level: true } } } }),
+    prisma.subject.findUnique({ where: { id: subjectId }, select: { template: { select: { id: true } } } }),
   ]);
   if (!section) return null;
-  if (subject?.templateId) {
-    const linked = await prisma.template.findUnique({
-      where: { id: subject.templateId },
-      include: TEMPLATE_INCLUDE,
-    });
-    if (linked) return linked;
-  }
-  return findActiveTemplate(section.department.level, section.departmentId);
+  const level = section.department.level;
+  // Level and department forms never include forms linked to a subject
+  const [departmentOverride, levelGlobal] = await Promise.all([
+    prisma.template.findFirst({
+      where: { level, isActive: true, departmentId: section.departmentId, subjects: { none: {} } },
+      select: { id: true },
+    }),
+    prisma.template.findFirst({
+      where: { level, isActive: true, departmentId: null, subjects: { none: {} } },
+      select: { id: true },
+    }),
+  ]);
+  const templateId = chooseTemplateId({
+    subjectLinked: subject?.template?.id ?? null,
+    departmentOverride: departmentOverride?.id ?? null,
+    levelGlobal: levelGlobal?.id ?? null,
+  });
+  if (!templateId) return null;
+  return prisma.template.findUnique({ where: { id: templateId }, include: TEMPLATE_INCLUDE });
 }
 
 export async function getEvaluationTemplateFor(sectionId: string, subjectId: string) {
@@ -87,11 +84,6 @@ export async function getProfessorsBySection(sectionId: string) {
       },
     },
   });
-}
-
-export async function getEvaluationTemplate(level: EducationLevel, departmentId?: string) {
-  await requireUser();
-  return findActiveTemplate(level, departmentId);
 }
 
 /** "professorId-subjectId" pairs the signed-in student has already evaluated in this section this term. */

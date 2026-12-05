@@ -454,9 +454,11 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
     getEvaluationTemplateFor(selectedSectionId, selectedSubjectId)
       .then(t => {
         if (cancelled) return;
-        setFetchedTemplate({ key, template: t, status: t ? 'ready' : 'missing' });
+        // A form with no sections or no questions cannot be answered: treat it like no form at all
+        const usable = t && t.clusters.length > 0 && t.clusters.some(c => c.criteria.length > 0) ? t : null;
+        setFetchedTemplate({ key, template: usable, status: usable ? 'ready' : 'missing' });
         // Saved progress may point past the end of a form that has since changed
-        if (t) setCurrentClusterIndex(i => (i < t.clusters.length ? i : 0));
+        if (usable) setCurrentClusterIndex(i => (i < usable.clusters.length ? i : 0));
       })
       .catch(() => {
         if (cancelled) return;
@@ -1346,7 +1348,7 @@ export default function StudentEvaluateClient({ studentEmail, studentName }: Stu
 }
 
 function RatingScaleLegend({ level, scaleType, allowNotApplicable = false }: { level: string; scaleType?: string; allowNotApplicable?: boolean }) {
-  const isZeroToFour = (level === 'COLLEGE' || level === 'GRADUATE');
+  const isZeroToFour = scaleType ? scaleType === '0_TO_4' : (level === 'COLLEGE' || level === 'GRADUATE');
   const scoreSteps: { val: number | string; label: string }[] = isZeroToFour 
     ? [
         { val: 0, label: 'Not at all true' },
